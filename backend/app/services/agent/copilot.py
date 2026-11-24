@@ -83,7 +83,9 @@ Hard rules:
 10. Indian hiring terms: "fresher", "graduate", "trainee", "0-1 years", "2026 batch" mean entry level - pass
    experience_level="entry". Each job carries its `level`; never present a senior/lead role to a fresher.
 11. Career/domain switchers: use career_direction_gap for "what do I need for <role>" and their target roles;
-   live listings (`live_listing: true`) can be opened via their link but not saved or resume-tailored."""
+   live listings (`live_listing: true`) can be opened via their link but not saved or resume-tailored.
+12. Skill assessments: when the user asks to verify/test a skill, call start_skill_assessment and show the
+   first question exactly as returned. Never answer assessment questions yourself and never grade answers."""
 
 
 # ---------------------------------------------------------------------------
@@ -237,8 +239,14 @@ def run_turn(db: Session, user: User, message: str, conversation_id: UUID | None
         conv.title = _title_from(message)
     db.commit()
 
-    ctx = AgentContext(db=db, user=user, user_message=message)
+    ctx = AgentContext(db=db, user=user, user_message=message, conversation_id=conv.id)
     _restore_context(ctx, history)
+
+    # An assessment in progress owns the conversation: the message is an
+    # answer and goes straight to the grader (no agent in the loop).
+    assessment_turn = _assessment_turn(db, conv, ctx, message)
+    if assessment_turn is not None:
+        return assessment_turn
 
     from app.services.llm.tool_provider import get_tool_provider
 
@@ -364,6 +372,53 @@ def _persist_reply(
         model=model,
         usage=usage or {},
     )
+
+
+_STOP = {"stop", "cancel", "quit", "exit", "end", "stop assessment", "cancel assessment",
+         "end assessment", "quit assessment"}
+
+
+def _assessment_turn(db: Session, conv: CopilotConversation, ctx: AgentContext, message: str) -> TurnResult | None:
+    from app.models.profile import Profile
+    from app.services import assessment as svc
+
+    profile_id = db.scalar(select(Profile.id).where(Profile.user_id == ctx.user.id))
+    if profile_id is None:
+        return None
+    running = svc.active_assessment(db, profile_id, conv.id)
+    if running is None:
+        return None
+    trace = [{"tool": "skill_assessment", "args": {}, "ok": True, "ms": 0, "writes": True, "error": None}]
+    if message.strip().lower().rstrip(".!") in _STOP:
+        view = svc.abandon(db, ctx.user.id, running.id)
+        return _persist_reply(
+            db, conv, ctx, reply=f"Stopped the {view['skill']} assessment. Your claimed level is unchanged.",
+            cards=[], trace=trace, mode="assessment",
+        )
+    try:
+        view = svc.answer(db, ctx.user.id, running.id, message)
+    except svc.AssessmentError as exc:
+        trace[0].update(ok=False, error=str(exc))
+        return _persist_reply(db, conv, ctx, reply=str(exc), cards=[], trace=trace, mode="assessment")
+    head = f"Score for that answer: {round(100 * float(view.get('last_score') or 0))}%."
+    if view.get("last_feedback"):
+        head += f" {view['last_feedback']}"
+    if view["status"] == "completed":
+        reply = (
+            f"{head}\n\nAssessment complete — {view['skill']}: assessed **{view['assessed_level']}** "
+            f"(you claimed {view.get('claimed_level') or 'no level'}), overall {round(100 * float(view['score'] or 0))}%."
+        )
+        if view.get("weaknesses"):
+            reply += " Work on: " + ", ".join(view["weaknesses"][:4]) + "."
+        reply += " Your matches and roadmaps now use the assessed level."
+        card = {"type": "assessment_result", **view}
+    else:
+        reply = (
+            f"{head}\n\nQuestion {view['question_number']}/{view['total_questions']} "
+            f"({view['difficulty']}, {view['question_type']}):\n{view['question']}\n\n(Type 'stop' to end.)"
+        )
+        card = {"type": "assessment_question", **view}
+    return _persist_reply(db, conv, ctx, reply=reply, cards=[card], trace=trace, mode="assessment")
 
 
 def _finish_fallback(

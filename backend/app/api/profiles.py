@@ -125,7 +125,12 @@ def _run_resume_parse(
             profile.education = [e.model_dump(exclude_none=True) for e in result.education]
 
         if result.work_experience:
-            profile.work_experience = [w.model_dump(exclude_none=True) for w in result.work_experience]
+            from app.services.experience import is_internship  # noqa: PLC0415
+
+            entries = [w.model_dump(exclude_none=True) for w in result.work_experience]
+            for entry in entries:  # reviewable on the profile page
+                entry.setdefault("employment_type", "internship" if is_internship(entry) else "full_time")
+            profile.work_experience = entries
 
         # Authoritative structured sync (Phase 1.2)
         from app.services.profile_sync import sync_jsonb_to_structured
@@ -222,10 +227,16 @@ def _format_profile_response(profile: Profile) -> ProfileDetailResponse:
                     category=ps.skill.category,
                     proficiency_level=ps.proficiency_level,
                     years_of_experience=ps.years_of_experience,
+                    assessed_proficiency_level=getattr(ps, "assessed_proficiency_level", None),
+                    assessed_at=getattr(ps, "assessed_at", None),
+                    assessment_weaknesses=getattr(ps, "assessment_weaknesses", None),
                 )
             )
 
+    from app.services.experience import summarize_profile  # noqa: PLC0415
+
     return ProfileDetailResponse(
+        experience_summary=summarize_profile(profile).as_dict(),
         id=profile.id,
         user_id=profile.user_id,
         first_name=profile.first_name,
@@ -398,6 +409,13 @@ def update_my_profile(
         profile.learning_skills = learning[:25] or None
 
     if payload.skills is not None:
+        # Keep assessment results across a skill-list save: the assessed level
+        # belongs to the skill, not to the row being rewritten.
+        assessed = {
+            ps.skill_id: (ps.assessed_proficiency_level, ps.assessed_at, ps.assessment_weaknesses)
+            for ps in profile.skills
+            if getattr(ps, "assessed_proficiency_level", None) is not None
+        }
         # Clear existing associations
         profile.skills.clear()
         db.flush()
@@ -414,6 +432,12 @@ def update_my_profile(
                 years_of_experience=skill_item.years_of_experience,
                 source=SkillSource.MANUAL,
             )
+            if skill.id in assessed:
+                (
+                    profile_skill.assessed_proficiency_level,
+                    profile_skill.assessed_at,
+                    profile_skill.assessment_weaknesses,
+                ) = assessed[skill.id]
             profile.skills.append(profile_skill)
 
     db.commit()

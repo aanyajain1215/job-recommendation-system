@@ -45,6 +45,7 @@ import {
   CopilotConversationSummary,
   CopilotMemory,
   CopilotMemoryKind,
+  CopilotMode,
   CopilotMessage,
   CopilotStatus,
   CopilotTrace,
@@ -81,7 +82,7 @@ type UiMessage = {
   cards: CopilotCard[];
   trace: CopilotTrace[];
   memoriesUsed: string[];
-  mode: "llm" | "fallback" | null;
+  mode: CopilotMode | null;
   model: string | null;
 };
 
@@ -508,6 +509,17 @@ function CopilotView() {
     setConversationInUrl(id);
     textareaRef.current?.focus();
   };
+
+  // Profile page "Verify level" -> /copilot?assess=<skill>: start it once.
+  const assessParam = searchParams.get("assess");
+  const assessStarted = useRef(false);
+  useEffect(() => {
+    if (!assessParam || assessStarted.current || !token || !isSeeker || pending || loadingThread) return;
+    assessStarted.current = true;
+    router.replace("/copilot");
+    void send(`Verify my ${assessParam.slice(0, 60)} skill`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assessParam, token, isSeeker, pending, loadingThread]);
 
   const send = async (raw: string) => {
     const message = raw.trim();

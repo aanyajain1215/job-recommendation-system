@@ -17,7 +17,9 @@ import {
   ProfileSkillItem,
   Skill,
 } from "@/lib/types";
+import Link from "next/link";
 import {
+  BadgeCheck,
   Briefcase,
   CheckCircle2,
   FileCheck,
@@ -660,16 +662,36 @@ export default function ProfilePage() {
                 key={index}
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-zinc-800/80 bg-zinc-950/50 p-3"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-sm text-zinc-100">{skill.skill_name}</span>
                   {skill.category && (
                     <span className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] uppercase text-zinc-400">
                       {skill.category}
                     </span>
                   )}
+                  {skill.assessed_proficiency_level ? (
+                    <span
+                      title={
+                        skill.assessment_weaknesses?.length
+                          ? `Work on: ${skill.assessment_weaknesses.join(", ")}`
+                          : "Verified by a Copilot skill assessment"
+                      }
+                      className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold capitalize text-emerald-300"
+                    >
+                      <BadgeCheck className="h-3 w-3" /> Verified: {skill.assessed_proficiency_level}
+                    </span>
+                  ) : null}
+                  <Link
+                    href={`/copilot?assess=${encodeURIComponent(skill.skill_name)}`}
+                    className="text-[11px] font-medium text-teal-400 hover:text-teal-300"
+                    title="Adaptive quiz in the Copilot (5 questions: concepts, coding, debugging)"
+                  >
+                    {skill.assessed_proficiency_level ? "Re-verify" : "Verify level"}
+                  </Link>
                 </div>
 
                 <div className="flex items-center gap-3">
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500">Claimed</span>
                   <select
                     value={skill.proficiency_level || "intermediate"}
                     onChange={(e) =>
@@ -738,6 +760,26 @@ export default function ProfilePage() {
             </button>
           </div>
 
+          {profile?.experience_summary && (profile.experience_summary.dated_entries > 0 || profile.experience_summary.project_count > 0) && (
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-xs text-zinc-400">
+              <span>
+                Professional: <strong className="text-zinc-200">{profile.experience_summary.professional_years} yrs</strong>
+              </span>
+              <span>
+                Internships: <strong className="text-zinc-200">{profile.experience_summary.internship_years} yrs</strong>
+              </span>
+              <span>
+                Projects: <strong className="text-zinc-200">{profile.experience_summary.project_count}</strong>
+              </span>
+              {profile.experience_summary.overlap_removed_years > 0 && (
+                <span title="Overlapping roles are counted once">
+                  Overlap not double-counted: {profile.experience_summary.overlap_removed_years} yrs
+                </span>
+              )}
+              <span className="text-zinc-500">Saved changes update these numbers.</span>
+            </div>
+          )}
+
           <div className="mt-4 space-y-4">
             {experience.map((exp, idx) => (
               <div key={idx} className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-4 space-y-3">
@@ -770,6 +812,42 @@ export default function ProfilePage() {
                     onChange={(e) => {
                       const copy = [...experience];
                       copy[idx].company = e.target.value;
+                      setExperience(copy);
+                    }}
+                    className="rounded border border-zinc-800 bg-zinc-900 p-2 text-sm text-zinc-200 focus:outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <select
+                    value={exp.employment_type || ""}
+                    onChange={(e) => {
+                      const copy = [...experience];
+                      copy[idx].employment_type = (e.target.value || null) as ExperienceItem["employment_type"];
+                      setExperience(copy);
+                    }}
+                    className="rounded border border-zinc-800 bg-zinc-900 p-2 text-sm text-zinc-200 focus:outline-none"
+                  >
+                    <option value="">Type (auto from title)</option>
+                    <option value="full_time">Full-time</option>
+                    <option value="part_time">Part-time</option>
+                    <option value="internship">Internship</option>
+                    <option value="freelance">Freelance / contract</option>
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Technologies used (comma separated)"
+                    value={(exp.skills_used || []).join(", ")}
+                    onChange={(e) => {
+                      const copy = [...experience];
+                      copy[idx].skills_used = e.target.value
+                        .split(",")
+                        .map((v) => v.trimStart())
+                        .filter((v, i, arr) => v !== "" || i === arr.length - 1);
+                      setExperience(copy);
+                    }}
+                    onBlur={() => {
+                      const copy = [...experience];
+                      copy[idx].skills_used = (copy[idx].skills_used || []).map((v) => v.trim()).filter(Boolean);
                       setExperience(copy);
                     }}
                     className="rounded border border-zinc-800 bg-zinc-900 p-2 text-sm text-zinc-200 focus:outline-none"

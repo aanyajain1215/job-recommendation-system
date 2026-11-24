@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import Boolean, DateTime, Enum as SQLEnum, Float, ForeignKey, Integer, String, func
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -109,6 +109,15 @@ class ProfileSkill(Base):
         Float,
         nullable=True,
     )
+    # Assessed proficiency (Copilot skill assessment, migration 0019) — kept
+    # separate from the claimed ``proficiency_level`` above, never merged.
+    assessed_proficiency_level: Mapped[ProficiencyLevel | None] = mapped_column(
+        SQLEnum(ProficiencyLevel, name="proficiency_level", native_enum=True),
+        nullable=True,
+    )
+    assessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # rubric criteria / misconceptions the assessment exposed (roadmap input)
+    assessment_weaknesses: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     # Where the profile skill came from: "manual" | "resume"
     source: Mapped[SkillSource] = mapped_column(
         SQLEnum(SkillSource, name="profile_skill_source", native_enum=True),

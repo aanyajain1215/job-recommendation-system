@@ -162,6 +162,43 @@ export default function GapPage() {
           </div>
         )}
 
+        {/* Proficiency (assessed vs claimed) + experience vs seniority */}
+        {((gap.proficiency_gaps && gap.proficiency_gaps.length > 0) || (gap.experience && gap.experience.gap_years > 0)) && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {gap.proficiency_gaps && gap.proficiency_gaps.length > 0 && (
+              <div className="rounded-2xl border border-violet-500/25 bg-violet-500/5 p-4">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-violet-300">
+                  Proficiency gaps
+                </span>
+                <ul className="mt-2 space-y-1.5 text-xs text-zinc-300">
+                  {gap.proficiency_gaps.map((p) => (
+                    <li key={p.skill}>
+                      <strong className="text-zinc-100">{p.skill}</strong>:{" "}
+                      {p.verified ? `assessed ${p.assessed}` : `claimed ${p.claimed ?? "—"} (not verified)`}, role
+                      expects {p.expected}
+                      {p.weaknesses.length > 0 && (
+                        <span className="text-zinc-500"> · work on {p.weaknesses.slice(0, 3).join(", ")}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {gap.experience && gap.experience.gap_years > 0 && (
+              <div className="rounded-2xl border border-sky-500/25 bg-sky-500/5 p-4">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                  Experience gap
+                </span>
+                <p className="mt-2 text-xs text-zinc-300">
+                  This level usually needs {gap.experience.required_min_years}+ yrs; you have{" "}
+                  {gap.experience.effective_years} ({gap.experience.professional_years} professional,{" "}
+                  {gap.experience.internship_years} internship at half weight; {gap.experience.source}).
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Four-class columns (§8) */}
         <section>
           <div className="flex items-center justify-between mb-4">

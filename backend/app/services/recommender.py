@@ -228,13 +228,22 @@ class _ProfileContext:
     """Everything about the seeker that doesn't change per job."""
 
     def __init__(self, profile: Profile) -> None:
+        from app.services.experience import summarize_profile  # noqa: PLC0415
+
+        # Experience: de-overlapped professional time + partial internship
+        # credit when dated history exists, else the user's stated total.
+        self.experience = summarize_profile(profile)
         self.seeker_skills: dict[str, tuple] = {}
         for ps in profile.skills or []:
             if ps.skill is not None and ps.skill.name:
-                self.seeker_skills[ps.skill.name.lower().strip()] = (
-                    ps.proficiency_level,
-                    ps.years_of_experience,
-                )
+                key = ps.skill.name.lower().strip()
+                # Proficiency: assessed (verified) level when available, else the
+                # claimed one. Years stay a separate signal — never a proxy for level.
+                level = getattr(ps, "assessed_proficiency_level", None) or ps.proficiency_level
+                years = ps.years_of_experience
+                if years is None:
+                    years = self.experience.per_skill_years.get(key)
+                self.seeker_skills[key] = (level, years)
         # Skills being learned count as beginner-level evidence (partial credit),
         # so switchers are not scored as if they knew nothing of the new domain.
         from app.models.enums import ProficiencyLevel  # noqa: PLC0415
@@ -246,7 +255,11 @@ class _ProfileContext:
         self.possessed = set(self.seeker_skills)
         self.graph: SkillGraph = load_seed_graph()
         self.profile = profile
-        self.years = profile.years_of_experience
+        self.years = (
+            self.experience.effective_years
+            if self.experience.effective_years is not None
+            else profile.years_of_experience
+        )
 
         self.project_skills: set[str] = set()
         try:

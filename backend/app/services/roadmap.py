@@ -448,6 +448,23 @@ def _llm_critic(grounded_payload: dict) -> dict:
 # Build (orchestrates Agent 1 -> 2 -> 3 with self-correction)
 # ---------------------------------------------------------------------------
 
+def assessment_candidates(profile: Any, job: Any, inputs: ComponentInputs, exclude: set[str] | None = None) -> list[dict[str, Any]]:
+    """Held job skills an assessment placed below the role's expected level
+    (or below the user's claim), with the weak topics it found. Unverified
+    claims are left to the weak-partial rule and its importance threshold."""
+    from app.services.experience import proficiency_gaps  # noqa: PLC0415
+
+    exclude = exclude or set()
+    out: list[dict[str, Any]] = []
+    for pg in proficiency_gaps(profile, [r.name for r in inputs.job_skills], getattr(job, "experience_level", None)):
+        key = pg["skill"].lower().strip()
+        if not pg["verified"] or key in exclude:
+            continue
+        importance = next((r.importance_weight for r in inputs.job_skills if r.name.lower().strip() == key), 1.0)
+        out.append({"name": pg["skill"], "importance": importance, "kind": "strengthen", **pg})
+    return out
+
+
 def build_roadmap(
     profile: Any,
     job: Any,
@@ -459,6 +476,14 @@ def build_roadmap(
 
     # Agent 1: Gap & Prerequisite Analyzer (M1 grounded)
     candidates, ordered_names, trace_a1 = _agent1_gap_prereq(gap, inputs, graph)
+    # Assessment weaknesses become "strengthen" steps, first in the plan.
+    strengthen = assessment_candidates(profile, job, inputs, exclude=set(candidates))
+    for meta in strengthen:
+        candidates[meta["name"].lower().strip()] = meta
+    if strengthen:
+        names = [m["name"] for m in strengthen]
+        ordered_names = names + [n for n in ordered_names if n not in names]
+        trace_a1["assessment_strengthen"] = names
     possessed = set(inputs.seeker_skills)
     candidate_keys = {n.lower().strip() for n in ordered_names}
 
@@ -473,14 +498,19 @@ def build_roadmap(
         for name in ord_names:
             key = name.lower().strip()
             meta = cands.get(key, {"name": name, "importance": 1.0, "kind": "missing"})
-            difficulty = DIFFICULTY_PARTIAL if meta.get("kind") == "weak_partial" else DIFFICULTY_MISSING
+            difficulty = DIFFICULTY_PARTIAL if meta.get("kind") in ("weak_partial", "strengthen") else DIFFICULTY_MISSING
             max_cos = transfer_similarity(graph, possessed, name) or 0.0
             category = next((r.category for r in inputs.job_skills if r.name.lower().strip() == key), None)
             hours = effort_hours(category, difficulty, max_cos)
             steps.append(RoadmapStep(
                 seq=len(steps) + 1,
                 kind="skill",
-                title=f"Learn {name}",
+                title=(
+                    f"Strengthen {name}"
+                    + (f": {', '.join(meta['weaknesses'][:3])}" if meta.get("weaknesses") else "")
+                    if meta.get("kind") == "strengthen"
+                    else f"Learn {name}"
+                ),
                 skill=name,
                 category=category,
                 est_hours=hours,
@@ -489,7 +519,13 @@ def build_roadmap(
                     "importance": meta.get("importance", 1.0),
                     "difficulty": difficulty,
                     "max_cos_to_possessed": round(max_cos, 3),
-                    "reason": "required and missing" if meta.get("kind") == "missing" else f"weak partial (importance {meta.get('importance', 1.0):.1f})",
+                    "reason": (
+                        "required and missing" if meta.get("kind") == "missing"
+                        else f"{meta.get('reason')} (assessed {meta.get('assessed') or 'n/a'}, claimed {meta.get('claimed') or 'n/a'}, role expects {meta.get('expected')})"
+                        if meta.get("kind") == "strengthen"
+                        else f"weak partial (importance {meta.get('importance', 1.0):.1f})"
+                    ),
+                    "weaknesses": meta.get("weaknesses", []),
                 },
             ))
             skill_count += 1

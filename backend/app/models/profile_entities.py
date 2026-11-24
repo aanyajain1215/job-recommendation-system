@@ -129,6 +129,8 @@ class Experience(Base):
     )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     skills_used: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    # full_time | part_time | internship | freelance (None = not stated)
+    employment_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

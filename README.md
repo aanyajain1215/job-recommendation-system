@@ -11,6 +11,9 @@ JobRec is a full-stack job recommendation and career-path platform built with **
 - **Live jobs:** query-time **Adzuna** results are fetched and merged into search/recommendation flows (transient `adzuna-*` listings, external apply). Native employer-posted jobs are supported in-app.
 - **Career intelligence:** skill-gap analysis, roadmap generation, simulator, resume optimization, and profile-driven personalization
 - **Skill gaps everywhere:** every job in search, AI search and recommendations shows your gap (have / learning / transferable / missing), live listings included
+- **Skills & experience from your resume:** skills, years and roles are extracted automatically and stay fully editable (claimed proficiency, years per skill, add/remove skills); each role has an employment type (full-time / part-time / internship / freelance, inferred from the title when unset) and the technologies used
+- **Skill assessments (Copilot):** "Verify level" on a profile skill, or "verify my Python skill" in the chat, runs a 5-question adaptive check (conceptual → coding → debugging; harder after strong answers, easier after weak ones), graded by the LLM against a per-question rubric. The code computes every score and the final level; answers that try to instruct the grader score 0. Claimed and assessed proficiency are stored separately (`profile_skills.assessed_proficiency_level`).
+- **Experience-aware matching:** overlapping roles are counted once; internships count separately at half weight; projects are counted but never turned into years; years never stand in for proficiency. Ranking uses the assessed level when one exists, otherwise the claimed one (feature values only; the M0–M5 models, calibration and bandit are unchanged, live Adzuna jobs included). Gap pages show proficiency and experience gaps, and roadmaps add "Strengthen <skill>: <weak topics>" steps from assessments.
 - **Career goals (role/domain switchers):** profile form for target roles, interests and skills being learned; recommendations and the live feed follow these goals
 - **Employer portal (`/hiring`):** company profile, post/edit/publish/close/duplicate postings, applicant pipeline per posting (applied → hired), talent matching, insights, what-if; dashboard with a hiring funnel across all postings, applicants awaiting review and recent hires
 - **Admin console (`/admin`):** live usage (online now, active today/week/month), users, employers, applications, hires and hire rate, AI/ops metrics, scoring weights
@@ -193,7 +196,7 @@ npm run build
 ## Database migrations
 
 - Alembic versions: `backend/alembic/versions/`
-- Current migration chain runs linearly through **`0018_job_reports`** (`0015_career_goals` → `0016_copilot` → `0017_admin_trust` → `0018_job_reports` on top of `0014_phase2_traceability`)
+- Current migration chain runs linearly through **`0019_skill_assessments`** (`0015_career_goals` → `0016_copilot` → `0017_admin_trust` → `0018_job_reports` → `0019_skill_assessments` on top of `0014_phase2_traceability`)
 - Docker startup applies migrations automatically; for local runs use `alembic upgrade head`
 
 ## Additional docs

@@ -18,6 +18,7 @@ import {
 import SkillGapChips from "@/components/skill-gap-chips";
 import { MATCH_TIER_META } from "@/lib/format";
 import {
+  CopilotAssessmentCard,
   CopilotApplicationsCard,
   CopilotCard,
   CopilotDirectionGapCard,
@@ -27,6 +28,8 @@ import {
 } from "@/lib/types";
 
 const KNOWN_CARD_TYPES = new Set([
+  "assessment_question",
+  "assessment_result",
   "job",
   "direction_gap",
   "gap",
@@ -512,6 +515,75 @@ function ResumeCard({ card }: { card: CopilotResumeCard }) {
   );
 }
 
+/** One question of an adaptive skill assessment, or its final result. */
+function AssessmentCard({ card }: { card: CopilotAssessmentCard }) {
+  if (card.type === "assessment_result") {
+    return (
+      <div className="w-full rounded-xl border border-emerald-500/25 bg-zinc-900/60 p-4">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-400">Assessment result</p>
+        <h4 className="mt-0.5 text-sm font-bold text-zinc-100">{card.skill}</h4>
+        <div className="mt-2 flex flex-wrap gap-4 text-xs">
+          <span className="text-zinc-400">
+            Claimed: <strong className="capitalize text-zinc-200">{card.claimed_level ?? "—"}</strong>
+          </span>
+          <span className="text-zinc-400">
+            Assessed: <strong className="capitalize text-emerald-300">{card.assessed_level ?? "—"}</strong>
+          </span>
+          {typeof card.score === "number" && (
+            <span className="text-zinc-400">
+              Overall: <strong className="text-zinc-200">{Math.round(card.score * 100)}%</strong>
+            </span>
+          )}
+        </div>
+        {card.per_question && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {card.per_question.map((q) => (
+              <span
+                key={q.seq}
+                title={q.flagged ? "Answer tried to instruct the grader" : undefined}
+                className={`rounded-md border px-1.5 py-0.5 text-[10.5px] ${
+                  (q.score ?? 0) >= 0.6
+                    ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
+                    : "border-amber-500/20 bg-amber-500/10 text-amber-300"
+                }`}
+              >
+                Q{q.seq} {q.difficulty} {q.type}: {Math.round((q.score ?? 0) * 100)}%
+              </span>
+            ))}
+          </div>
+        )}
+        {card.weaknesses && card.weaknesses.length > 0 && (
+          <p className="mt-3 text-xs text-zinc-400">
+            Work on: <span className="text-amber-300">{card.weaknesses.join(", ")}</span>
+          </p>
+        )}
+        <p className="mt-2 text-[11px] text-zinc-500">
+          Your claimed level stays on your profile; matches and roadmaps now use the assessed level.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="w-full rounded-xl border border-teal-500/25 bg-zinc-900/60 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-teal-400">
+          {card.skill} assessment · question {card.question_number}/{card.total_questions}
+        </p>
+        <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-semibold capitalize text-zinc-300">
+          {card.difficulty} · {card.question_type}
+        </span>
+      </div>
+      <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-zinc-100">
+        {card.question}
+      </pre>
+      {card.rubric && card.rubric.length > 0 && (
+        <p className="mt-2 text-[11px] text-zinc-500">Graded on: {card.rubric.join(" · ")}</p>
+      )}
+      <p className="mt-1 text-[11px] text-zinc-500">Reply in the chat box. Type &quot;stop&quot; to end.</p>
+    </div>
+  );
+}
+
 /** Renders the structured results attached to one assistant turn. */
 export function CopilotCards({ cards }: { cards: CopilotCard[] }) {
   if (cards.length === 0) return null;
@@ -531,6 +603,9 @@ export function CopilotCards({ cards }: { cards: CopilotCard[] }) {
         switch (card.type) {
           case "direction_gap":
             return <DirectionCard key={`dg-${card.target}-${i}`} card={card} />;
+          case "assessment_question":
+          case "assessment_result":
+            return <AssessmentCard key={`as-${card.assessment_id}-${card.question_number}-${i}`} card={card} />;
           case "gap":
             return <GapCard key={`gap-${card.job_id}-${i}`} card={card} />;
           case "applications":

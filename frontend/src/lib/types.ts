@@ -13,8 +13,26 @@ export interface Skill {
 export interface ProfileSkillItem {
   skill_name: string;
   category?: string | null;
+  /** Claimed by you / extracted from the resume (editable). */
   proficiency_level?: ProficiencyLevel | null;
   years_of_experience?: number | null;
+  /** Verified by a Copilot skill assessment (read-only). */
+  assessed_proficiency_level?: ProficiencyLevel | null;
+  assessed_at?: string | null;
+  assessment_weaknesses?: string[] | null;
+}
+
+export type EmploymentKind = "full_time" | "part_time" | "internship" | "freelance";
+
+export interface ExperienceSummary {
+  professional_years: number;
+  internship_years: number;
+  /** null = no dated roles; the stated total is used instead. */
+  effective_years: number | null;
+  overlap_removed_years: number;
+  project_count: number;
+  dated_entries: number;
+  per_skill_years: Record<string, number>;
 }
 
 export interface EducationItem {
@@ -35,6 +53,8 @@ export interface ExperienceItem {
   end_date?: string | null;
   current?: boolean;
   description?: string | null;
+  employment_type?: EmploymentKind | null;
+  skills_used?: string[] | null;
 }
 
 export interface ResumeParseRow {
@@ -61,6 +81,7 @@ export interface ProfileDetail {
   education?: EducationItem[] | null;
   work_experience?: ExperienceItem[] | null;
   skills: ProfileSkillItem[];
+  experience_summary?: ExperienceSummary | null;
   resumes?: ResumeParseRow[];
   created_at: string;
   updated_at: string;
@@ -578,6 +599,24 @@ export interface GapResponse {
   missing_required: string[];
   weakest_link: string | null;
   reasons: string[];
+  proficiency_gaps?: {
+    skill: string;
+    claimed: string | null;
+    assessed: string | null;
+    expected: string;
+    verified: boolean;
+    reason: string;
+    weaknesses: string[];
+  }[];
+  experience?: {
+    required_min_years: number;
+    effective_years: number;
+    professional_years: number;
+    internship_years: number;
+    project_count: number;
+    source: string;
+    gap_years: number;
+  } | null;
 }
 
 export interface RoadmapStep {
@@ -1307,7 +1346,7 @@ export interface RecommendationEventPayload {
 
 // ---------------- Career Copilot (agent chat + long-term memory) ---------------- //
 
-export type CopilotMode = "llm" | "fallback";
+export type CopilotMode = "llm" | "fallback" | "assessment";
 
 export interface CopilotStatus {
   mode: CopilotMode;
@@ -1391,7 +1430,28 @@ export interface CopilotResumeCard {
   disclaimer: string | null;
 }
 
+export interface CopilotAssessmentCard {
+  type: "assessment_question" | "assessment_result";
+  assessment_id: string;
+  skill: string | null;
+  status: string;
+  claimed_level: string | null;
+  question_number: number;
+  total_questions: number;
+  question?: string;
+  question_type?: string;
+  difficulty?: string;
+  rubric?: string[];
+  assessed_level?: string | null;
+  score?: number | null;
+  weaknesses?: string[];
+  last_score?: number | null;
+  last_feedback?: string | null;
+  per_question?: { seq: number; type: string; difficulty: string; score: number | null; flagged: boolean }[];
+}
+
 export type CopilotCard =
+  | CopilotAssessmentCard
   | CopilotJobCard
   | CopilotDirectionGapCard
   | CopilotGapCard

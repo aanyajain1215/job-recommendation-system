@@ -106,6 +106,7 @@ def sync_jsonb_to_structured(db: Session, profile: Profile) -> dict[str, int]:
                     current=bool(item.get("current", False)),
                     description=str(item.get("description") or "").strip() or None,
                     skills_used=skills_list,
+                    employment_type=(str(item.get("employment_type") or "").strip()[:20] or None),
                 )
                 db.add(row)
                 existing_exp_keys.add(key)

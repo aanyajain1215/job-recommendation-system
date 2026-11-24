@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -10,8 +10,13 @@ from app.models.enums import ProficiencyLevel, WorkMode
 class ProfileSkillItem(BaseModel):
     skill_name: str
     category: str | None = None
+    # claimed by the user (or extracted from the resume) — editable
     proficiency_level: ProficiencyLevel | None = None
-    years_of_experience: float | None = None
+    years_of_experience: float | None = Field(default=None, ge=0, le=60)
+    # assessed by a Copilot skill assessment — read-only (ignored on update)
+    assessed_proficiency_level: ProficiencyLevel | None = None
+    assessed_at: datetime | None = None
+    assessment_weaknesses: list[str] | None = None
 
 
 class EducationItem(BaseModel):
@@ -30,6 +35,10 @@ class ExperienceItem(BaseModel):
     end_date: str | None = None
     current: bool = False
     description: str | None = None
+    # full_time | part_time | internship | freelance; unset = inferred from the title
+    employment_type: Literal["full_time", "part_time", "internship", "freelance"] | None = None
+    # technologies used in this role -> technology-specific experience
+    skills_used: list[str] | None = Field(default=None, max_length=30)
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -192,6 +201,9 @@ class ProfileDetailResponse(BaseModel):
     education: list[dict[str, Any]] | None = None
     work_experience: list[dict[str, Any]] | None = None
     skills: list[ProfileSkillItem] = []
+    # computed: de-overlapped professional / internship years, projects,
+    # technology-specific years (services/experience.py)
+    experience_summary: dict[str, Any] | None = None
     created_at: datetime
     updated_at: datetime
     # ---- additive Phase 1 (existing frontend keeps compiling) ----

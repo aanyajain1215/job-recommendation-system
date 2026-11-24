@@ -54,7 +54,7 @@ class ChatResponse(BaseModel):
     reply: str
     cards: list[dict[str, Any]] = Field(default_factory=list)
     trace: list[dict[str, Any]] = Field(default_factory=list)
-    mode: Literal["llm", "fallback"]
+    mode: Literal["llm", "fallback", "assessment"]
     memories_used: list[str] = Field(default_factory=list)
     model: str | None = None
 
@@ -93,7 +93,7 @@ class MemoryOut(BaseModel):
 
 
 class StatusOut(BaseModel):
-    mode: Literal["llm", "fallback"]
+    mode: Literal["llm", "fallback", "assessment"]
     provider: str | None = None
     model: str | None = None
     tools: list[str]

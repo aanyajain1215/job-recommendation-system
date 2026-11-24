@@ -35,6 +35,7 @@ from app.models.profile_entities import (
     Project,
     Resume,
 )
+from app.models.assessment import SkillAssessment, SkillAssessmentItem
 from app.models.copilot import CopilotConversation, CopilotMemory, CopilotMessage
 from app.models.recommendation import Recommendation, RecommendationEvent, SkillGap
 from app.models.simulation import Simulation
@@ -50,6 +51,8 @@ __all__ = [
     "CareerPathStep",
     "Certification",
     "Company",
+    "SkillAssessment",
+    "SkillAssessmentItem",
     "CopilotConversation",
     "CopilotMemory",
     "CopilotMessage",

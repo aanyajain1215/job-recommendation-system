@@ -17,6 +17,7 @@ from app.models.profile import Profile
 from app.models.skill import JobSkill, ProfileSkill
 from app.models.user import User
 from app.services.embeddings import ensure_job_embeddings
+from app.services.experience import experience_gap, proficiency_gaps
 from app.services.explanation import readiness_from_score
 from app.services.gap_engine import compare
 from app.services.recommender import _ProfileContext
@@ -76,6 +77,10 @@ class GapResponse(BaseModel):
     missing_required: list[str]
     weakest_link: str | None
     reasons: list[str]
+    # additive: proficiency vs the role's expected level (assessed > claimed),
+    # and experience (de-overlapped professional + internship credit) vs seniority
+    proficiency_gaps: list[dict[str, Any]] = []
+    experience: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -114,4 +119,6 @@ def get_job_gap(
         missing_required=gap.missing_required,
         weakest_link=gap.weakest_link,
         reasons=gap.reasons,
+        proficiency_gaps=proficiency_gaps(profile, [r.name for r in inputs.job_skills], job.experience_level),
+        experience=experience_gap(profile, job.experience_level),
     )

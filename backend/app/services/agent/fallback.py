@@ -15,6 +15,11 @@ from app.services.agent.tools import AgentContext, ToolResult, execute
 
 _SAVE = re.compile(r"\bsave\b.*?(?:#|no\.?|number\s*)?(\d+)", re.I)
 _EXPLAIN = re.compile(r"\b(?:why|explain|details?|fit|gap)\b.*?(?:#|no\.?|number\s*)?\b(\d+)\b", re.I)
+_ASSESS = re.compile(
+    r"\b(?:assess|verify|test|quiz|evaluate)\s+(?:me\s+(?:on|in)\s+|my\s+)(.+?)"
+    r"(?:\s+(?:skills?|proficiency|level|knowledge))?\s*[.?!]*$",
+    re.I,
+)
 _REMEMBER = re.compile(r"^\s*(?:please\s+)?remember(?:\s+that)?\s*[:,-]?\s+(.+)$", re.I)
 _TAILOR = re.compile(r"\b(?:tailor|optimi[sz]e|improve|ats)\b.*\bresume\b.*?(\d+)?\s*$|\bresume\b.*\b(?:for|to)\b.*?(\d+)", re.I)
 _ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4,
@@ -40,7 +45,7 @@ def _run(ctx: AgentContext, trace: list[dict[str, Any]], name: str, args: dict[s
             "args": args,
             "ok": result.ok,
             "ms": int((time.perf_counter() - started) * 1000),
-            "writes": name in ("save_job", "remember", "update_career_direction", "forget"),
+            "writes": name in ("save_job", "remember", "update_career_direction", "forget", "start_skill_assessment"),
             "error": result.data.get("error") if not result.ok else None,
         }
     )
@@ -70,6 +75,18 @@ def route(ctx: AgentContext, message: str) -> tuple[str, list[dict[str, Any]], l
     text = (message or "").strip()
     low = text.lower()
     trace: list[dict[str, Any]] = []
+
+    if m := _ASSESS.search(text):
+        skill = m.group(1).strip(" .?!")
+        r = _run(ctx, trace, "start_skill_assessment", {"skill": skill})
+        if not r.ok:
+            return r.data.get("error") or "Could not start the assessment.", [], trace
+        q = r.cards[0] if r.cards else {}
+        reply = (
+            f"Let us verify your {r.data.get('skill')}: {q.get('total_questions', 5)} questions that adapt to your answers.\n\n"
+            f"Question 1 ({q.get('difficulty')}, {q.get('question_type')}):\n{r.data.get('question')}\n\n(Type 'stop' to end.)"
+        )
+        return reply, r.cards, trace
 
     if m := _REMEMBER.match(text):
         r = _run(ctx, trace, "remember", {"content": m.group(1), "kind": "preference"})

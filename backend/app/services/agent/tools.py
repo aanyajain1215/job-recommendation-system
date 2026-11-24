@@ -55,6 +55,8 @@ class AgentContext:
     user_message: str = ""
     # ordered ids of the most recent list shown (1-based references)
     last_list: list[str] = field(default_factory=list)
+    # conversation the turn belongs to (skill assessments are bound to it)
+    conversation_id: Any = None
 
 
 @dataclass
@@ -213,6 +215,11 @@ def get_profile(ctx: AgentContext) -> ToolResult:
         "location": profile.location,
         "years_of_experience": profile.years_of_experience,
         "skills": skills[:40],
+        "verified_skills": {
+            ps.skill.name: getattr(ps.assessed_proficiency_level, "value", None)
+            for ps in profile.skills or []
+            if ps.skill is not None and getattr(ps, "assessed_proficiency_level", None) is not None
+        },
         "target_roles": list(profile.target_roles or []),
         "interests": list(profile.career_interests or []),
         "learning_skills": list(profile.learning_skills or []),
@@ -350,6 +357,9 @@ def explain_match(ctx: AgentContext, job_ref: str) -> ToolResult:
         "weakest_link": gap.weakest_link,
         "skills": [{k: c.get(k) for k in ("skill", "status") if k in c} for c in (gap.classes or [])[:12]],
         "reasons": list(gap.reasons or [])[:5],
+        # verified (assessed) vs claimed proficiency, and de-overlapped experience
+        "proficiency_gaps": list(getattr(gap, "proficiency_gaps", None) or [])[:5],
+        "experience": getattr(gap, "experience", None),
     }
     if card and card.get("match_score") is not None:
         # the calibrated ML score this job was shown with — quote that one
@@ -527,6 +537,26 @@ def update_career_direction(
     )
 
 
+def start_skill_assessment(ctx: AgentContext, skill: str) -> ToolResult:
+    """Adaptive, rubric-graded check of one profile skill; the user's next
+    messages are graded directly (bypassing the agent) until it finishes."""
+    from app.services import assessment as svc
+
+    try:
+        view = svc.start(ctx.db, ctx.user.id, skill, conversation_id=ctx.conversation_id)
+    except svc.AssessmentError as exc:
+        return ToolResult(data={"error": str(exc)}, ok=False)
+    return ToolResult(
+        data={
+            "started": True,
+            "skill": view["skill"],
+            "question": view["question"],
+            "note": "Show the question verbatim. The user's next message is their answer; it is graded automatically.",
+        },
+        cards=[{"type": "assessment_question", **view}],
+    )
+
+
 def remember(ctx: AgentContext, content: str, kind: str = "preference") -> ToolResult:
     from app.services.agent.memory import upsert_memory
 
@@ -656,6 +686,18 @@ TOOLS: dict[str, Tool] = {
                 "additionalProperties": False,
             },
             update_career_direction,
+            writes=True,
+        ),
+        Tool(
+            "start_skill_assessment",
+            "Verify the user's proficiency in ONE skill on their profile with an adaptive technical quiz (conceptual, coding and debugging questions; 5 questions; rubric-graded). Use when the user asks to test, verify or assess a skill.",
+            {
+                "type": "object",
+                "properties": {"skill": {"type": "string", "description": "Skill name as on the profile, e.g. 'Python'"}},
+                "required": ["skill"],
+                "additionalProperties": False,
+            },
+            start_skill_assessment,
             writes=True,
         ),
         Tool(
