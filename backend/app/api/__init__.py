@@ -71,7 +71,7 @@ from app.api.job_reports import router as job_reports_router  # noqa: E402
 
 api_router.include_router(job_reports_router)
 
-# ---- Skill assessments (adaptive, rubric-graded; also via the Copilot) ----
+# ---- Skill assessments (multiple choice, auto-graded; also via the Copilot) ----
 from app.api.assessments import router as assessments_router  # noqa: E402
 
 api_router.include_router(assessments_router)

@@ -1,4 +1,4 @@
-"""Skill assessments (adaptive, rubric-graded). Also reachable through the Copilot chat.
+"""Skill assessments (multiple choice, auto-graded). Also reachable through the Copilot chat.
 
 POST /assessments                     start {skill} -> first question
 POST /assessments/{id}/answer         {answer} -> grade + next question or result

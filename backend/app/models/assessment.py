@@ -1,4 +1,4 @@
-"""Adaptive skill assessments run through the Career Copilot (migration 0019)."""
+"""Multiple-choice skill assessments run through the Career Copilot (migrations 0019, 0020)."""
 
 from __future__ import annotations
 
@@ -32,6 +32,8 @@ class SkillAssessment(Base):
     )
     claimed_level: Mapped[ProficiencyLevel | None] = mapped_column(_LEVEL, nullable=True)
     assessed_level: Mapped[ProficiencyLevel | None] = mapped_column(_LEVEL, nullable=True)
+    # verified level of the skill when this test started (0020), to report "upgraded from X to Y"
+    verified_before: Mapped[ProficiencyLevel | None] = mapped_column(_LEVEL, nullable=True)
     # in_progress | completed | abandoned
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="in_progress")
     # 1 = beginner, 2 = intermediate, 3 = advanced
@@ -59,8 +61,14 @@ class SkillAssessmentItem(Base):
     # conceptual | coding | debugging
     question_type: Mapped[str] = mapped_column(String(16), nullable=False)
     question: Mapped[str] = mapped_column(Text, nullable=False)
-    # [{"criterion": str, "max_points": int, "description": str}]
-    rubric: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    # MCQ (migration 0020): 4 options; the key stays server-side until answered
+    options: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    correct_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chosen_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    topic: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # legacy free-text assessments: [{"criterion": str, "max_points": int, "description": str}]
+    rubric: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
     answer: Mapped[str | None] = mapped_column(Text, nullable=True)
     criterion_scores: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
     score: Mapped[float | None] = mapped_column(Float, nullable=True)  # 0..1, computed in code

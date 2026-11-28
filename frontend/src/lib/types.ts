@@ -1440,11 +1440,29 @@ export interface CopilotAssessmentCard {
   total_questions: number;
   question?: string;
   question_type?: string;
+  /** "Basics" / "Find the output" / "Tricky concept" / "Pick the right code". */
+  question_label?: string;
   difficulty?: string;
-  rubric?: string[];
+  /** The four answer options, shown as A-D. */
+  options?: string[];
+  correct_count?: number;
+  last_correct?: boolean;
+  last_chosen?: string;
+  last_answer?: string;
   assessed_level?: string | null;
   /** The single level every question of this test is asked at. */
   level?: string;
+  /** "claimed" = at the claimed level, "upgrade" = a harder test, "lower" = below the claim. */
+  test_kind?: "claimed" | "upgrade" | "lower";
+  /** For an upgraded test: the level the user is moving up from. */
+  upgraded_from?: string | null;
+  /** Verified level of the skill when this test started. */
+  verified_before?: string | null;
+  /** One sentence telling the user which level this test is at (and why). */
+  level_note?: string;
+  /** Result only: how the verified level changed. */
+  level_change?: "up" | "down" | "same" | "new";
+  outcome_note?: string;
   passed?: boolean;
   pass_score?: number;
   /** Harder level offered after a very high score (reply "yes" to start it). */
@@ -1453,7 +1471,17 @@ export interface CopilotAssessmentCard {
   weaknesses?: string[];
   last_score?: number | null;
   last_feedback?: string | null;
-  per_question?: { seq: number; type: string; difficulty: string; score: number | null; flagged: boolean }[];
+  per_question?: {
+    seq: number;
+    type: string;
+    label?: string;
+    difficulty: string;
+    score: number | null;
+    correct?: boolean;
+    topic?: string | null;
+    chosen?: string | null;
+    answer?: string | null;
+  }[];
 }
 
 export type CopilotCard =

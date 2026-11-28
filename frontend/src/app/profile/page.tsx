@@ -722,7 +722,7 @@ export default function ProfilePage() {
                   <Link
                     href={`/copilot?assess=${encodeURIComponent(skill.skill_name)}`}
                     className="text-[11px] font-medium text-teal-400 hover:text-teal-300"
-                    title="Quiz at your claimed level in the Copilot (5 questions: concepts, coding, debugging)"
+                    title="5 multiple-choice questions at your claimed level in the Copilot (basics, find the output, tricky concepts, pick the right code)"
                   >
                     {skill.assessed_proficiency_level ? "Re-verify" : "Verify level"}
                   </Link>

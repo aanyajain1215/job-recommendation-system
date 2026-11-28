@@ -515,8 +515,39 @@ function ResumeCard({ card }: { card: CopilotResumeCard }) {
   );
 }
 
-/** One question of an adaptive skill assessment, or its final result. */
-function AssessmentCard({ card }: { card: CopilotAssessmentCard }) {
+/** Question text with ``` fenced code blocks rendered as monospace blocks. */
+function RichText({ text, className = "" }: { text: string; className?: string }) {
+  const parts = text.split(/```[a-zA-Z0-9_+-]*\n?/);
+  return (
+    <div className={className}>
+      {parts.map((part, i) =>
+        i % 2 === 1 ? (
+          <pre
+            key={i}
+            className="my-2 overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-950/80 px-3 py-2 font-mono text-[12.5px] leading-relaxed text-zinc-100"
+          >
+            {part.replace(/\n$/, "")}
+          </pre>
+        ) : part.trim() ? (
+          <p key={i} className="whitespace-pre-wrap break-words">
+            {part.trim()}
+          </p>
+        ) : null,
+      )}
+    </div>
+  );
+}
+
+const LETTERS = ["A", "B", "C", "D"];
+
+/** One multiple-choice question of a skill assessment, or its final result. */
+function AssessmentCard({
+  card,
+  onPick,
+}: {
+  card: CopilotAssessmentCard;
+  onPick?: (answer: string) => void;
+}) {
   if (card.type === "assessment_result") {
     return (
       <div className="w-full rounded-xl border border-emerald-500/25 bg-zinc-900/60 p-4">
@@ -529,32 +560,61 @@ function AssessmentCard({ card }: { card: CopilotAssessmentCard }) {
           {card.level && (
             <span className="text-zinc-400">
               Tested at: <strong className="capitalize text-zinc-200">{card.level}</strong>
+              {card.test_kind === "upgrade" && <span className="ml-1 text-teal-300">(upgraded test)</span>}
             </span>
           )}
           <span className="text-zinc-400">
-            Verified: <strong className="capitalize text-emerald-300">{card.assessed_level ?? "—"}</strong>
+            Verified:{" "}
+            {card.verified_before && card.verified_before !== card.assessed_level && (
+              <>
+                <span className="capitalize text-zinc-400 line-through">{card.verified_before}</span> →{" "}
+              </>
+            )}
+            <strong className="capitalize text-emerald-300">{card.assessed_level ?? "—"}</strong>
           </span>
           {typeof card.score === "number" && (
             <span className="text-zinc-400">
-              Overall: <strong className="text-zinc-200">{Math.round(card.score * 100)}%</strong>
+              Score:{" "}
+              <strong className="text-zinc-200">
+                {typeof card.correct_count === "number" ? `${card.correct_count}/${card.total_questions} · ` : ""}
+                {Math.round(card.score * 100)}%
+              </strong>
             </span>
           )}
         </div>
+        {card.outcome_note && (
+          <p
+            className={`mt-2 text-xs font-medium ${
+              card.level_change === "up"
+                ? "text-emerald-300"
+                : card.level_change === "down"
+                  ? "text-amber-300"
+                  : "text-zinc-300"
+            }`}
+          >
+            {card.level_change === "up" ? "⬆ " : ""}
+            {card.outcome_note}
+          </p>
+        )}
         {card.per_question && (
           <div className="mt-3 flex flex-wrap gap-1.5">
-            {card.per_question.map((q) => (
-              <span
-                key={q.seq}
-                title={q.flagged ? "Answer tried to instruct the grader" : undefined}
-                className={`rounded-md border px-1.5 py-0.5 text-[10.5px] ${
-                  (q.score ?? 0) >= 0.6
-                    ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
-                    : "border-amber-500/20 bg-amber-500/10 text-amber-300"
-                }`}
-              >
-                Q{q.seq} {q.difficulty} {q.type}: {Math.round((q.score ?? 0) * 100)}%
-              </span>
-            ))}
+            {card.per_question.map((q) => {
+              const ok = q.correct ?? (q.score ?? 0) >= 0.6;
+              return (
+                <span
+                  key={q.seq}
+                  title={q.topic ?? undefined}
+                  className={`rounded-md border px-1.5 py-0.5 text-[10.5px] ${
+                    ok
+                      ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
+                      : "border-amber-500/20 bg-amber-500/10 text-amber-300"
+                  }`}
+                >
+                  Q{q.seq} {q.label ?? q.type}: {ok ? "✓" : "✗"}
+                  {!ok && q.chosen && q.answer ? ` (picked ${q.chosen}, answer ${q.answer})` : ""}
+                </span>
+              );
+            })}
           </div>
         )}
         {card.weaknesses && card.weaknesses.length > 0 && (
@@ -563,10 +623,22 @@ function AssessmentCard({ card }: { card: CopilotAssessmentCard }) {
           </p>
         )}
         {card.upgrade_to && (
-          <p className="mt-3 rounded-lg border border-teal-500/25 bg-teal-500/10 px-3 py-2 text-xs text-teal-200">
-            Excellent score! Ready for a harder test? Reply <strong>yes</strong> in the chat to start the{" "}
-            <span className="capitalize">{card.upgrade_to}</span> {card.skill} test.
-          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-500/25 bg-teal-500/10 px-3 py-2 text-xs text-teal-200">
+            <span>
+              Excellent score! Ready for the <span className="capitalize">{card.upgrade_to}</span> {card.skill} test?
+            </span>
+            {onPick ? (
+              <button
+                type="button"
+                onClick={() => onPick("yes")}
+                className="rounded-md bg-teal-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-teal-400"
+              >
+                Start <span className="capitalize">{card.upgrade_to}</span> test
+              </button>
+            ) : (
+              <span className="text-teal-300/80">Reply &quot;yes&quot; to start it.</span>
+            )}
+          </div>
         )}
         <p className="mt-2 text-[11px] text-zinc-500">
           Your claimed level stays on your profile; matches and roadmaps now use the verified level.
@@ -574,29 +646,85 @@ function AssessmentCard({ card }: { card: CopilotAssessmentCard }) {
       </div>
     );
   }
+  const options = card.options ?? [];
   return (
     <div className="w-full rounded-xl border border-teal-500/25 bg-zinc-900/60 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[10px] font-semibold uppercase tracking-wider text-teal-400">
           {card.skill} assessment · question {card.question_number}/{card.total_questions}
         </p>
-        <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-semibold capitalize text-zinc-300">
-          {card.difficulty} · {card.question_type}
+        <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
+          <span className="capitalize">{card.difficulty}</span> · {card.question_label ?? card.question_type}
         </span>
       </div>
-      <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-zinc-100">
-        {card.question}
-      </pre>
-      {card.rubric && card.rubric.length > 0 && (
-        <p className="mt-2 text-[11px] text-zinc-500">Graded on: {card.rubric.join(" · ")}</p>
+      {card.question_number === 1 && card.level_note ? (
+        <p
+          className={`mt-2 rounded-lg border px-3 py-2 text-xs ${
+            card.test_kind === "upgrade"
+              ? "border-teal-500/30 bg-teal-500/10 text-teal-200"
+              : "border-zinc-700 bg-zinc-950/50 text-zinc-300"
+          }`}
+        >
+          {card.level_note}
+        </p>
+      ) : (
+        card.level && (
+          <p className="mt-1 text-[11px] text-zinc-500">
+            Test level: <span className="capitalize text-zinc-300">{card.level}</span>
+            {card.test_kind === "upgrade" && card.upgraded_from
+              ? ` (upgraded from ${card.upgraded_from})`
+              : card.test_kind === "claimed" && card.claimed_level
+                ? " (your claimed level)"
+                : ""}
+          </p>
+        )
       )}
-      <p className="mt-1 text-[11px] text-zinc-500">Reply in the chat box. Type &quot;stop&quot; to end.</p>
+      <RichText text={card.question ?? ""} className="mt-2 text-sm leading-relaxed text-zinc-100" />
+      {options.length > 0 && (
+        <div className="mt-3 grid gap-2">
+          {options.map((opt, i) => {
+            const isCode = opt.includes("\n") || opt.includes("```");
+            const body = opt.replace(/```[a-zA-Z0-9_+-]*\n?/g, "").replace(/\n$/, "");
+            return (
+              <button
+                key={i}
+                type="button"
+                disabled={!onPick}
+                onClick={() => onPick?.(LETTERS[i])}
+                className="flex w-full items-start gap-2.5 rounded-lg border border-zinc-800 bg-zinc-950/50 px-3 py-2 text-left text-sm text-zinc-200 transition enabled:hover:border-teal-500/50 enabled:hover:bg-teal-500/5 disabled:cursor-default disabled:opacity-70"
+              >
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-[11px] font-bold text-teal-300">
+                  {LETTERS[i]}
+                </span>
+                {isCode ? (
+                  <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre font-mono text-[12.5px] leading-relaxed">
+                    {body}
+                  </pre>
+                ) : (
+                  <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{body}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <p className="mt-2 text-[11px] text-zinc-500">
+        {onPick ? "Click an option or reply A, B, C or D." : "Reply A, B, C or D in the chat."} Type &quot;stop&quot; to
+        end.
+      </p>
     </div>
   );
 }
 
 /** Renders the structured results attached to one assistant turn. */
-export function CopilotCards({ cards }: { cards: CopilotCard[] }) {
+export function CopilotCards({
+  cards,
+  onPick,
+}: {
+  cards: CopilotCard[];
+  /** Sends an answer for the open assessment question (latest message only). */
+  onPick?: (answer: string) => void;
+}) {
   if (cards.length === 0) return null;
   const jobs = cards.filter((c): c is CopilotJobCard => c.type === "job");
   const others = cards.filter((c) => c.type !== "job");
@@ -616,7 +744,13 @@ export function CopilotCards({ cards }: { cards: CopilotCard[] }) {
             return <DirectionCard key={`dg-${card.target}-${i}`} card={card} />;
           case "assessment_question":
           case "assessment_result":
-            return <AssessmentCard key={`as-${card.assessment_id}-${card.question_number}-${i}`} card={card} />;
+            return (
+              <AssessmentCard
+                key={`as-${card.assessment_id}-${card.question_number}-${i}`}
+                card={card}
+                onPick={onPick}
+              />
+            );
           case "gap":
             return <GapCard key={`gap-${card.job_id}-${i}`} card={card} />;
           case "applications":

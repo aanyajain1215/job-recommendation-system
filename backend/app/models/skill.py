@@ -116,7 +116,7 @@ class ProfileSkill(Base):
         nullable=True,
     )
     assessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # rubric criteria / misconceptions the assessment exposed (roadmap input)
+    # sub-topics of the assessment questions answered wrongly (roadmap input)
     assessment_weaknesses: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     # Where the profile skill came from: "manual" | "resume"
     source: Mapped[SkillSource] = mapped_column(

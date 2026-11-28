@@ -214,7 +214,7 @@ function TraceRow({ trace, memoriesUsed }: { trace: CopilotTrace[]; memoriesUsed
   );
 }
 
-function MessageBubble({ message }: { message: UiMessage }) {
+function MessageBubble({ message, onPick }: { message: UiMessage; onPick?: (answer: string) => void }) {
   if (message.role === "user") {
     return (
       <div className="flex justify-end">
@@ -233,7 +233,7 @@ function MessageBubble({ message }: { message: UiMessage }) {
         <div className="inline-block max-w-full rounded-2xl rounded-tl-md border border-zinc-800/80 bg-zinc-900/70 px-4 py-2.5 text-sm leading-relaxed text-zinc-200 shadow-md sm:max-w-[85%]">
           <p className="whitespace-pre-wrap break-words">{message.content}</p>
         </div>
-        <CopilotCards cards={message.cards} />
+        <CopilotCards cards={message.cards} onPick={onPick} />
         <TraceRow trace={message.trace} memoriesUsed={message.memoriesUsed} />
       </div>
     </div>
@@ -927,8 +927,13 @@ function CopilotView() {
             </div>
           ) : (
             <div className="mx-auto max-w-3xl space-y-5">
-              {messages.map((m) => (
-                <MessageBubble key={m.id} message={m} />
+              {messages.map((m, i) => (
+                <MessageBubble
+                  key={m.id}
+                  message={m}
+                  // only the newest reply's question / upgrade offer is clickable
+                  onPick={i === messages.length - 1 && !pending ? (answer) => void send(answer) : undefined}
+                />
               ))}
               {pending && (
                 <TypingIndicator

@@ -401,16 +401,22 @@ def _assessment_turn(db: Session, conv: CopilotConversation, ctx: AgentContext, 
     except svc.AssessmentError as exc:
         trace[0].update(ok=False, error=str(exc))
         return _persist_reply(db, conv, ctx, reply=str(exc), cards=[], trace=trace, mode="assessment")
-    head = f"Score for that answer: {round(100 * float(view.get('last_score') or 0))}%."
+    if view.get("last_correct"):
+        head = f"Correct! ({view['last_answer']})"
+    else:
+        head = f"Not quite: you picked {view.get('last_chosen')}, the answer is {view.get('last_answer')}."
     if view.get("last_feedback"):
         head += f" {view['last_feedback']}"
     if view["status"] == "completed":
         pct = round(100 * float(view["score"] or 0))
         outcome = "passed" if view.get("passed") else f"below the {round(100 * view.get('pass_score', 0.6))}% pass mark"
         reply = (
-            f"{head}\n\nAssessment complete — {view['skill']} at {str(view['level']).capitalize()} level: "
-            f"{pct}% ({outcome}). Verified level: **{str(view['assessed_level']).capitalize()}**."
+            f"{head}\n\nAssessment complete: {view['skill']} at {str(view['level']).capitalize()} level, "
+            f"{view.get('correct_count', 0)}/{view['total_questions']} correct ({pct}%, {outcome}). "
+            f"Verified level: {str(view['assessed_level']).capitalize()}."
         )
+        if view.get("outcome_note"):
+            reply += f" {view['outcome_note']}"
         if view.get("weaknesses"):
             reply += " Work on: " + ", ".join(view["weaknesses"][:4]) + "."
         reply += " Your matches and roadmaps now use the verified level."
@@ -418,11 +424,14 @@ def _assessment_turn(db: Session, conv: CopilotConversation, ctx: AgentContext, 
             up = str(view["upgrade_to"]).capitalize()
             reply += (
                 f"\n\nExcellent score! You look ready for a harder test. "
-                f"Reply **yes** to start the {up} {view['skill']} test now."
+                f"Reply yes to start the {up} {view['skill']} test now."
             )
         card = {"type": "assessment_result", **view}
     else:
-        reply = f"{head}\n\nQuestion {view['question_number']}/{view['total_questions']} is below (type 'stop' to end)."
+        reply = (
+            f"{head}\n\nQuestion {view['question_number']}/{view['total_questions']} is below: "
+            "pick A, B, C or D (or type 'stop' to end)."
+        )
         card = {"type": "assessment_question", **view}
     return _persist_reply(db, conv, ctx, reply=reply, cards=[card], trace=trace, mode="assessment")
 
@@ -455,8 +464,9 @@ def _upgrade_turn(db: Session, conv: CopilotConversation, ctx: AgentContext, mes
         trace[0].update(ok=False, error=str(exc))
         return _persist_reply(db, conv, ctx, reply=str(exc), cards=[], trace=trace, mode="assessment")
     reply = (
-        f"Starting the {str(view['level']).capitalize()} {view['skill']} test: {view['total_questions']} questions, "
-        f"all at {str(view['level']).capitalize()} level. Question 1 is below (type 'stop' to end)."
+        f"Starting the {str(view['level']).capitalize()} {view['skill']} test: {view['total_questions']} "
+        f"multiple-choice questions. {view.get('level_note') or ''}\n\n"
+        "Question 1 is below: pick A, B, C or D (or type 'stop' to end)."
     )
     return _persist_reply(
         db, conv, ctx, reply=reply, cards=[{"type": "assessment_question", **view}], trace=trace, mode="assessment"

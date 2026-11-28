@@ -538,7 +538,7 @@ def update_career_direction(
 
 
 def start_skill_assessment(ctx: AgentContext, skill: str, level: str | None = None) -> ToolResult:
-    """Rubric-graded check of one profile skill at a single level (the claimed
+    """Multiple-choice check of one profile skill at a single level (the claimed
     one unless ``level`` is given); the user's next messages are graded
     directly (bypassing the agent) until it finishes."""
     from app.services import assessment as svc
@@ -552,8 +552,9 @@ def start_skill_assessment(ctx: AgentContext, skill: str, level: str | None = No
             "started": True,
             "skill": view["skill"],
             "level": view["level"],
+            "level_note": view["level_note"],
             "question": view["question"],
-            "note": "The question is already shown to the user in a card - do NOT repeat it. Reply with one short line. The user's next message is their answer; it is graded automatically.",
+            "note": "The multiple-choice question is already shown to the user in a card - do NOT repeat it or its options, and never hint at the answer. Reply in one or two short lines that include level_note word for word (it tells the user which level this test is at). The user's next message (A-D) is graded automatically.",
         },
         cards=[{"type": "assessment_question", **view}],
     )
@@ -692,7 +693,7 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             "start_skill_assessment",
-            "Verify the user's proficiency in ONE skill on their profile with a technical quiz at their claimed level (conceptual, coding and debugging questions; 5 questions; rubric-graded). Use when the user asks to test, verify or assess a skill. Pass `level` only when the user asks for a specific level (e.g. a harder test).",
+            "Verify the user's proficiency in ONE skill on their profile with a 5-question multiple-choice quiz at their claimed level (basics, find-the-output, tricky concepts, pick-the-right-code; auto-graded). Use when the user asks to test, verify or assess a skill. Pass `level` only when the user asks for a specific level (e.g. a harder test).",
             {
                 "type": "object",
                 "properties": {

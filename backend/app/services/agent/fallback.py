@@ -90,9 +90,9 @@ def route(ctx: AgentContext, message: str) -> tuple[str, list[dict[str, Any]], l
             return r.data.get("error") or "Could not start the assessment.", [], trace
         q = r.cards[0] if r.cards else {}
         reply = (
-            f"Let us verify your {r.data.get('skill')}: {q.get('total_questions', 5)} questions, all at "
-            f"{str(r.data.get('level', '')).capitalize()} level. "
-            "Question 1 is below - type your answer here (or 'stop' to end)."
+            f"Let us verify your {r.data.get('skill')}: {q.get('total_questions', 5)} multiple-choice questions. "
+            f"{q.get('level_note') or ''}\n\n"
+            "Question 1 is below: pick A, B, C or D (or type 'stop' to end)."
         )
         return reply, r.cards, trace
 
