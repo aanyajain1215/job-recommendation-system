@@ -537,21 +537,23 @@ def update_career_direction(
     )
 
 
-def start_skill_assessment(ctx: AgentContext, skill: str) -> ToolResult:
-    """Adaptive, rubric-graded check of one profile skill; the user's next
-    messages are graded directly (bypassing the agent) until it finishes."""
+def start_skill_assessment(ctx: AgentContext, skill: str, level: str | None = None) -> ToolResult:
+    """Rubric-graded check of one profile skill at a single level (the claimed
+    one unless ``level`` is given); the user's next messages are graded
+    directly (bypassing the agent) until it finishes."""
     from app.services import assessment as svc
 
     try:
-        view = svc.start(ctx.db, ctx.user.id, skill, conversation_id=ctx.conversation_id)
+        view = svc.start(ctx.db, ctx.user.id, skill, conversation_id=ctx.conversation_id, level=level)
     except svc.AssessmentError as exc:
         return ToolResult(data={"error": str(exc)}, ok=False)
     return ToolResult(
         data={
             "started": True,
             "skill": view["skill"],
+            "level": view["level"],
             "question": view["question"],
-            "note": "Show the question verbatim. The user's next message is their answer; it is graded automatically.",
+            "note": "The question is already shown to the user in a card - do NOT repeat it. Reply with one short line. The user's next message is their answer; it is graded automatically.",
         },
         cards=[{"type": "assessment_question", **view}],
     )
@@ -690,10 +692,17 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             "start_skill_assessment",
-            "Verify the user's proficiency in ONE skill on their profile with an adaptive technical quiz (conceptual, coding and debugging questions; 5 questions; rubric-graded). Use when the user asks to test, verify or assess a skill.",
+            "Verify the user's proficiency in ONE skill on their profile with a technical quiz at their claimed level (conceptual, coding and debugging questions; 5 questions; rubric-graded). Use when the user asks to test, verify or assess a skill. Pass `level` only when the user asks for a specific level (e.g. a harder test).",
             {
                 "type": "object",
-                "properties": {"skill": {"type": "string", "description": "Skill name as on the profile, e.g. 'Python'"}},
+                "properties": {
+                    "skill": {"type": "string", "description": "Skill name as on the profile, e.g. 'Python'"},
+                    "level": {
+                        "type": "string",
+                        "enum": ["beginner", "intermediate", "advanced"],
+                        "description": "Only when the user asks for a specific level; default is their claimed level",
+                    },
+                },
                 "required": ["skill"],
                 "additionalProperties": False,
             },

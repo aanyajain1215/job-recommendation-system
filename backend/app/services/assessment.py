@@ -1,17 +1,19 @@
-"""Adaptive skill assessment (Career Copilot).
+"""Fixed-level skill assessment (Career Copilot).
 
 Flow
 ----
-1. ``start``: the user asks to verify a skill they list. The first question is
-   asked at the difficulty of their claimed level (beginner=1, intermediate=2,
-   advanced/expert=3).
-2. ``answer``: the answer is graded against the question's rubric, then the
-   difficulty adapts: score >= 0.75 -> harder, < 0.4 -> easier, else same.
+1. ``start``: the user asks to verify a skill they list. Every question is
+   asked at ONE level: their claimed level (beginner=1, intermediate=2,
+   advanced/expert=3; intermediate when unset), or an explicitly requested
+   level (the "upgrade" test offered after a very high score).
    Question types rotate conceptual -> coding -> debugging.
-3. After ``MAX_QUESTIONS`` the assessed level is the highest difficulty whose
-   mean score is >= ``PASS_SCORE`` (beginner when none is). It is written to
-   ``ProfileSkill.assessed_proficiency_level``; the claimed level is never
-   overwritten.
+2. ``answer``: the answer is graded against the question's rubric.
+3. After ``MAX_QUESTIONS``: mean score >= ``PASS_SCORE`` verifies the tested
+   level; below it the verified level is one lower (beginner floor). Failing
+   an upgrade test never lowers a level verified earlier. A mean score
+   >= ``UPGRADE_SCORE`` below advanced offers a test one level higher.
+   The result is written to ``ProfileSkill.assessed_proficiency_level``; the
+   claimed level is never overwritten.
 
 The LLM only writes questions and scores rubric criteria. Every number that
 matters (item score, difficulty, final level) is computed here. Outputs are
@@ -41,6 +43,7 @@ log = logging.getLogger(__name__)
 
 MAX_QUESTIONS = 5
 PASS_SCORE = 0.6
+UPGRADE_SCORE = 0.85  # mean score that earns an offer to test one level higher
 MAX_ANSWER_CHARS = 4000
 QUESTION_TYPES = ("conceptual", "coding", "debugging")
 LEVEL_BY_DIFFICULTY = {1: ProficiencyLevel.BEGINNER, 2: ProficiencyLevel.INTERMEDIATE, 3: ProficiencyLevel.ADVANCED}
@@ -60,6 +63,41 @@ _INJECTION = re.compile(
     r"|you\s+are\s+now\s+|new\s+instructions\s*:|system\s*prompt|</?\s*(system|candidate_answer)\s*>",
     re.I,
 )
+
+
+MAX_WEAKNESSES = 4
+_WEAK_PREFIX = re.compile(
+    r"^(?:(?:the\s+)?candidate\s+)?(?:failed|did\s*n[o']t|unable|could\s*n[o']t|was\s+unable|missed|missing|"
+    r"lacks?|lacked|lack\s+of|no|not|incorrect(?:ly)?|wrong(?:ly)?|poor|weak|limited|insufficient)\b"
+    r"(?:\s+to)?(?:\s+(?:explain|discuss|identify|provide|mention|describe|address|understand|handle|"
+    r"cover|apply|use|implement|recogni[sz]e|show|give|fix|demonstrate|grasp))?"
+    r"(?:\s+(?:of|on|about|with))?(?:\s+(?:the|a|an|any|how|why|what))*\s*",
+    re.I,
+)
+
+
+def short_topic(text: str) -> str | None:
+    """'Failed to explain cluster geometry and noise handling' -> 'Cluster geometry and noise handling'.
+    Keeps weak areas as short topic names, never sentences."""
+    t = re.sub(r"\([^)]*\)", "", str(text or "")).strip()
+    t = re.split(r"[.;:,]|\s+-\s+|\s+(?:due to|because|when|such as|e\.g\.)\s+", t, maxsplit=1)[0]
+    t = _WEAK_PREFIX.sub("", t).strip(" -&")
+    words = t.split()
+    if len(words) > 5:
+        t = " ".join(words[:5])
+    if len(t) < 3:
+        return None
+    return t[0].upper() + t[1:]
+
+
+def clean_weaknesses(items: list[str] | None) -> list[str]:
+    seen: dict[str, str] = {}
+    for raw in items or []:
+        topic = short_topic(raw)
+        key = re.sub(r"\s*&\s*", " and ", (topic or "").lower())
+        if topic and key not in seen:
+            seen[key] = topic
+    return list(seen.values())[:MAX_WEAKNESSES]
 
 
 class AssessmentError(ValueError):
@@ -154,7 +192,10 @@ CANDIDATE_ANSWER>>>
 
 Return JSON: {{"scores": [{{"criterion": "<rubric criterion>", "points": 0}}],
 "feedback": "<2-3 sentences for the candidate>",
-"weaknesses": ["<short concept the candidate got wrong or missed>"]}}"""
+"weaknesses": ["<{skill} topic>"]}}
+"weaknesses": 0-2 short {skill} topic names (2-4 words each, e.g. "DBSCAN parameters",
+"feature scaling") the answer got wrong or missed. Topic names only - no sentences, no
+"failed to ...". Use [] when the answer was good."""
 
 
 # ---------------------------------------------------------------------------
@@ -237,24 +278,31 @@ def score_item(item: SkillAssessmentItem, grade: GradeResult) -> tuple[float, li
     return round(sum(r["points"] for r in rows) / total_max, 3), rows
 
 
-def adapt(difficulty: int, score: float) -> int:
-    if score >= 0.75:
-        return min(3, difficulty + 1)
-    if score < 0.4:
-        return max(1, difficulty - 1)
-    return difficulty
+def parse_level(level: str | None) -> int | None:
+    """'Advanced' / 'advanced level' -> 3; None when not a level name."""
+    key = (level or "").lower().replace("level", "").strip()
+    for diff, label in DIFFICULTY_LABEL.items():
+        if key == label:
+            return diff
+    return 3 if key == "expert" else None
 
 
-def final_level(items: list[SkillAssessmentItem]) -> tuple[ProficiencyLevel, float]:
-    """Highest difficulty with mean score >= PASS_SCORE; overall mean as score."""
+def final_level(items: list[SkillAssessmentItem], target: int) -> tuple[ProficiencyLevel, float, bool]:
+    """Mean score >= PASS_SCORE verifies the tested level, otherwise one level
+    lower (beginner floor). Returns (level, mean score, passed)."""
     graded = [i for i in items if i.score is not None]
-    by_diff: dict[int, list[float]] = {}
-    for i in graded:
-        by_diff.setdefault(i.difficulty, []).append(float(i.score))
-    passed = [d for d, s in by_diff.items() if sum(s) / len(s) >= PASS_SCORE]
-    level = LEVEL_BY_DIFFICULTY[max(passed)] if passed else ProficiencyLevel.BEGINNER
     overall = round(sum(float(i.score) for i in graded) / len(graded), 3) if graded else 0.0
-    return level, overall
+    passed = bool(graded) and overall >= PASS_SCORE
+    return LEVEL_BY_DIFFICULTY[target if passed else max(1, target - 1)], overall, passed
+
+
+def upgrade_offer(assessment: SkillAssessment) -> str | None:
+    """Level of the harder test to suggest after a very high score, if any."""
+    if assessment.status != "completed" or float(assessment.score or 0) < UPGRADE_SCORE:
+        return None
+    if assessment.current_difficulty >= 3:
+        return None
+    return DIFFICULTY_LABEL[assessment.current_difficulty + 1]
 
 
 def _view(assessment: SkillAssessment, item: SkillAssessmentItem | None = None) -> dict[str, Any]:
@@ -263,6 +311,7 @@ def _view(assessment: SkillAssessment, item: SkillAssessmentItem | None = None) 
         "skill": assessment.skill.name if assessment.skill else None,
         "status": assessment.status,
         "claimed_level": assessment.claimed_level.value if assessment.claimed_level else None,
+        "level": DIFFICULTY_LABEL[assessment.current_difficulty],  # every question is at this level
         "question_number": len(assessment.items),
         "total_questions": MAX_QUESTIONS,
     }
@@ -280,7 +329,10 @@ def _view(assessment: SkillAssessment, item: SkillAssessmentItem | None = None) 
             {
                 "assessed_level": assessment.assessed_level.value if assessment.assessed_level else None,
                 "score": assessment.score,
-                "weaknesses": assessment.weaknesses or [],
+                "passed": float(assessment.score or 0) >= PASS_SCORE,
+                "pass_score": PASS_SCORE,
+                "upgrade_to": upgrade_offer(assessment),
+                "weaknesses": clean_weaknesses(assessment.weaknesses),
                 "per_question": [
                     {
                         "seq": i.seq,
@@ -300,9 +352,20 @@ def _view(assessment: SkillAssessment, item: SkillAssessmentItem | None = None) 
 # public API
 # ---------------------------------------------------------------------------
 
-def start(db: Session, user_id: UUID, skill_name: str, conversation_id: UUID | None = None) -> dict[str, Any]:
+def start(
+    db: Session,
+    user_id: UUID,
+    skill_name: str,
+    conversation_id: UUID | None = None,
+    level: str | None = None,
+) -> dict[str, Any]:
+    """Start a test at the claimed level, or at ``level`` when given (e.g. the
+    harder test offered after a very high score)."""
     profile = _profile(db, user_id)
     ps = _profile_skill(profile, skill_name)
+    target = parse_level(level) if level else None
+    if level and target is None:
+        raise AssessmentError("Level must be beginner, intermediate or advanced.", 422)
     # one assessment at a time per user
     for running in db.scalars(
         select(SkillAssessment).where(SkillAssessment.profile_id == profile.id, SkillAssessment.status == "in_progress")
@@ -315,7 +378,7 @@ def start(db: Session, user_id: UUID, skill_name: str, conversation_id: UUID | N
         conversation_id=conversation_id,
         claimed_level=ps.proficiency_level,
         status="in_progress",
-        current_difficulty=DIFFICULTY_BY_LEVEL.get(claimed, 2),
+        current_difficulty=target or DIFFICULTY_BY_LEVEL.get(claimed, 2),
     )
     db.add(assessment)
     db.flush()
@@ -367,17 +430,18 @@ def answer(db: Session, user_id: UUID, assessment_id: UUID, text: str) -> dict[s
         )
         item.score, item.criterion_scores = score_item(item, grade)
         item.feedback = grade.feedback.strip()
-        weaknesses = [w.strip()[:120] for w in grade.weaknesses if w.strip()]
-    if weaknesses or (item.score or 0) < PASS_SCORE:
-        low = [r["criterion"] for r in item.criterion_scores or [] if r["points"] < 0.5 * r["max_points"]]
-        assessment.weaknesses = list(dict.fromkeys((assessment.weaknesses or []) + weaknesses + low))[:8]
+        weaknesses = clean_weaknesses(grade.weaknesses)
+    if (item.score or 0) < PASS_SCORE and not weaknesses and not item.flagged:
+        # grader named no topic: fall back to the weakest rubric criterion
+        low = sorted(item.criterion_scores or [], key=lambda r: r["points"] / max(1, r["max_points"]))
+        weaknesses = clean_weaknesses([r["criterion"] for r in low[:1]])
+    if weaknesses:
+        assessment.weaknesses = clean_weaknesses((assessment.weaknesses or []) + weaknesses)
 
-    assessment.current_difficulty = adapt(item.difficulty, float(item.score or 0.0))
     graded_view = {
         "last_score": item.score,
         "last_feedback": item.feedback,
         "last_flagged": item.flagged,
-        "next_difficulty": DIFFICULTY_LABEL[assessment.current_difficulty],
     }
 
     if len(assessment.items) >= MAX_QUESTIONS:
@@ -391,17 +455,24 @@ def answer(db: Session, user_id: UUID, assessment_id: UUID, text: str) -> dict[s
 
 
 def _complete(db: Session, profile: Profile, assessment: SkillAssessment) -> None:
-    level, overall = final_level(assessment.items)
+    target = assessment.current_difficulty
+    level, overall, passed = final_level(assessment.items, target)
+    ps_row = next((p for p in profile.skills or [] if p.skill_id == assessment.skill_id), None)
+    claimed_diff = DIFFICULTY_BY_LEVEL.get(assessment.claimed_level or ProficiencyLevel.INTERMEDIATE, 2)
+    earlier = ps_row.assessed_proficiency_level if ps_row is not None else None
+    if not passed and target > claimed_diff and earlier is not None:
+        # a failed upgrade test never undoes a level verified earlier
+        if DIFFICULTY_BY_LEVEL.get(earlier, 1) > DIFFICULTY_BY_LEVEL[level]:
+            level = earlier
     now = datetime.now(timezone.utc)
     assessment.status = "completed"
     assessment.assessed_level = level
     assessment.score = overall
     assessment.completed_at = now
-    for ps in profile.skills or []:
-        if ps.skill_id == assessment.skill_id:
-            ps.assessed_proficiency_level = level
-            ps.assessed_at = now
-            ps.assessment_weaknesses = (assessment.weaknesses or [])[:8]
+    if ps_row is not None:
+        ps_row.assessed_proficiency_level = level
+        ps_row.assessed_at = now
+        ps_row.assessment_weaknesses = clean_weaknesses(assessment.weaknesses)
 
 
 def abandon(db: Session, user_id: UUID, assessment_id: UUID) -> dict[str, Any]:

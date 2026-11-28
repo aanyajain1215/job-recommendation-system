@@ -1443,6 +1443,12 @@ export interface CopilotAssessmentCard {
   difficulty?: string;
   rubric?: string[];
   assessed_level?: string | null;
+  /** The single level every question of this test is asked at. */
+  level?: string;
+  passed?: boolean;
+  pass_score?: number;
+  /** Harder level offered after a very high score (reply "yes" to start it). */
+  upgrade_to?: string | null;
   score?: number | null;
   weaknesses?: string[];
   last_score?: number | null;

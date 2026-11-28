@@ -29,6 +29,8 @@ Db = Annotated[Session, Depends(get_db)]
 
 class StartIn(BaseModel):
     skill: str = Field(min_length=1, max_length=80)
+    # optional: test at this level instead of the claimed one
+    level: str | None = Field(default=None, max_length=20)
 
 
 class AnswerIn(BaseModel):
@@ -42,7 +44,7 @@ def _http(exc: svc.AssessmentError) -> HTTPException:
 @router.post("", dependencies=[Depends(rate_limited("assessment"))])
 def start_assessment(payload: StartIn, user: Seeker, db: Db) -> dict[str, Any]:
     try:
-        return svc.start(db, user.id, payload.skill)
+        return svc.start(db, user.id, payload.skill, level=payload.level)
     except svc.AssessmentError as exc:
         raise _http(exc) from exc
 

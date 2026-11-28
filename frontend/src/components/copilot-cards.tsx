@@ -526,8 +526,13 @@ function AssessmentCard({ card }: { card: CopilotAssessmentCard }) {
           <span className="text-zinc-400">
             Claimed: <strong className="capitalize text-zinc-200">{card.claimed_level ?? "—"}</strong>
           </span>
+          {card.level && (
+            <span className="text-zinc-400">
+              Tested at: <strong className="capitalize text-zinc-200">{card.level}</strong>
+            </span>
+          )}
           <span className="text-zinc-400">
-            Assessed: <strong className="capitalize text-emerald-300">{card.assessed_level ?? "—"}</strong>
+            Verified: <strong className="capitalize text-emerald-300">{card.assessed_level ?? "—"}</strong>
           </span>
           {typeof card.score === "number" && (
             <span className="text-zinc-400">
@@ -557,8 +562,14 @@ function AssessmentCard({ card }: { card: CopilotAssessmentCard }) {
             Work on: <span className="text-amber-300">{card.weaknesses.join(", ")}</span>
           </p>
         )}
+        {card.upgrade_to && (
+          <p className="mt-3 rounded-lg border border-teal-500/25 bg-teal-500/10 px-3 py-2 text-xs text-teal-200">
+            Excellent score! Ready for a harder test? Reply <strong>yes</strong> in the chat to start the{" "}
+            <span className="capitalize">{card.upgrade_to}</span> {card.skill} test.
+          </p>
+        )}
         <p className="mt-2 text-[11px] text-zinc-500">
-          Your claimed level stays on your profile; matches and roadmaps now use the assessed level.
+          Your claimed level stays on your profile; matches and roadmaps now use the verified level.
         </p>
       </div>
     );

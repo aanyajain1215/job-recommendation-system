@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import {
+  fetchMyResume,
   getMyProfile,
   getSkills,
   reparseResume,
@@ -291,6 +292,35 @@ export default function ProfilePage() {
     await waitAndAutofill();
   };
 
+  /** View (new tab) or download the resume. The file is fetched with the
+   *  auth token, because a plain link would be rejected as unauthenticated. */
+  const handleResumeFile = async (mode: "view" | "download") => {
+    if (!token || !profile?.resume_url) return;
+    // Open the tab synchronously so pop-up blockers allow it.
+    const tab = mode === "view" ? window.open("", "_blank") : null;
+    try {
+      const { blob, filename } = await fetchMyResume(profile.resume_url, token);
+      const url = URL.createObjectURL(blob);
+      if (mode === "view" && tab) {
+        tab.location.href = url;
+      } else {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      tab?.close();
+      setMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not load the resume",
+      });
+    }
+  };
+
   /** Auto-fill entry point: no resume on file → open the picker (the upload
    *  flow continues straight into parse+fill); otherwise parse-wait + fill. */
   const handleAutofill = async () => {
@@ -487,14 +517,22 @@ export default function ProfilePage() {
               )}
 
               {profile?.resume_url && (
-                <a
-                  href={`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}${profile.resume_url}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:text-zinc-100 transition-colors"
-                >
-                  Download / View
-                </a>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleResumeFile("view")}
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:text-zinc-100 transition-colors"
+                  >
+                    View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleResumeFile("download")}
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:text-zinc-100 transition-colors"
+                  >
+                    Download
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -684,7 +722,7 @@ export default function ProfilePage() {
                   <Link
                     href={`/copilot?assess=${encodeURIComponent(skill.skill_name)}`}
                     className="text-[11px] font-medium text-teal-400 hover:text-teal-300"
-                    title="Adaptive quiz in the Copilot (5 questions: concepts, coding, debugging)"
+                    title="Quiz at your claimed level in the Copilot (5 questions: concepts, coding, debugging)"
                   >
                     {skill.assessed_proficiency_level ? "Re-verify" : "Verify level"}
                   </Link>

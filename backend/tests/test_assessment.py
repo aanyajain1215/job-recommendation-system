@@ -140,44 +140,69 @@ def test_proficiency_gaps_prefer_assessed_and_flag_overclaims():
 
 # --------------------------------------------------------------------------- assessments
 
-def test_adaptive_assessment_persists_assessed_separately(seeker, fake_llm):
+def _run_test(h, aid, answers):
+    step = None
+    for a in answers:
+        step = client.post(f"/api/v1/assessments/{aid}/answer", headers=h, json={"answer": a}).json()
+    return step
+
+
+def test_assessment_stays_at_claimed_level_and_persists_separately(seeker, fake_llm):
     h = seeker["headers"]
     r = client.post("/api/v1/assessments", headers=h, json={"skill": "python"})
     assert r.status_code == 200, r.text
     first = r.json()
-    assert first["difficulty"] == "intermediate" and first["question_type"] == "conceptual"
+    assert first["difficulty"] == "intermediate" and first["level"] == "intermediate"
+    assert first["question_type"] == "conceptual"
     aid = first["assessment_id"]
 
-    r = client.post(f"/api/v1/assessments/{aid}/answer", headers=h, json={"answer": "GOOD explanation"})
-    step = r.json()
-    assert step["last_score"] == 1.0 and step["difficulty"] == "advanced" and step["question_type"] == "coding"
-    for _ in range(3):
-        step = client.post(f"/api/v1/assessments/{aid}/answer", headers=h, json={"answer": "GOOD"}).json()
-    final = client.post(f"/api/v1/assessments/{aid}/answer", headers=h, json={"answer": "not sure"}).json()
-    assert final["status"] == "completed"
-    assert final["assessed_level"] == "advanced"     # advanced questions averaged >= 0.6
-    assert final["claimed_level"] == "intermediate"
-    assert "comprehension semantics" in final["weaknesses"]
+    step = _run_test(h, aid, ["GOOD explanation"])
+    # a perfect answer no longer jumps the test up a level
+    assert step["last_score"] == 1.0 and step["difficulty"] == "intermediate" and step["question_type"] == "coding"
+    final = _run_test(h, aid, ["GOOD", "GOOD", "GOOD", "not sure"])   # mean 0.8: pass, no upgrade offer
+    assert final["status"] == "completed" and final["passed"] is True
+    assert {q["difficulty"] for q in final["per_question"]} == {"intermediate"}
+    assert final["assessed_level"] == "intermediate" and final["claimed_level"] == "intermediate"
+    assert final["upgrade_to"] is None
+    assert final["weaknesses"] == ["Comprehension semantics"]
 
     prof = client.get("/api/v1/profiles/me", headers=h).json()
     py = next(s for s in prof["skills"] if s["skill_name"].lower() == "python")
-    assert py["proficiency_level"] == "intermediate" and py["assessed_proficiency_level"] == "advanced"
+    assert py["proficiency_level"] == "intermediate" and py["assessed_proficiency_level"] == "intermediate"
     assert prof["experience_summary"]["internship_years"] == 0.5
 
     # saving the skill list again keeps the assessed level
     skills = [{k: s[k] for k in ("skill_name", "proficiency_level", "years_of_experience")} for s in prof["skills"]]
     client.put("/api/v1/profiles/me", headers=h, json={"skills": skills})
     prof = client.get("/api/v1/profiles/me", headers=h).json()
-    assert next(s for s in prof["skills"] if s["skill_name"].lower() == "python")["assessed_proficiency_level"] == "advanced"
+    assert next(s for s in prof["skills"] if s["skill_name"].lower() == "python")["assessed_proficiency_level"] == "intermediate"
 
     assert client.post(f"/api/v1/assessments/{aid}/answer", headers=h, json={"answer": "x1"}).status_code == 409
 
 
-def test_failed_answers_lower_difficulty_and_injection_is_zeroed(seeker, fake_llm):
+def test_high_score_offers_upgrade_and_failed_upgrade_keeps_level(seeker, fake_llm):
+    h = seeker["headers"]
+    aid = client.post("/api/v1/assessments", headers=h, json={"skill": "Python"}).json()["assessment_id"]
+    final = _run_test(h, aid, ["GOOD"] * 5)
+    assert final["assessed_level"] == "intermediate" and final["upgrade_to"] == "advanced"
+
+    up = client.post("/api/v1/assessments", headers=h, json={"skill": "Python", "level": "advanced"}).json()
+    assert up["level"] == "advanced" and up["difficulty"] == "advanced"
+    final = _run_test(h, up["assessment_id"], ["no idea"] * 5)
+    assert final["passed"] is False and final["upgrade_to"] is None
+    assert final["assessed_level"] == "intermediate"   # failed upgrade does not undo the earlier pass
+
+    # failing a normal test verifies one level below the claim
+    aid = client.post("/api/v1/assessments", headers=h, json={"skill": "SQL"}).json()["assessment_id"]
+    assert _run_test(h, aid, ["no idea"] * 5)["assessed_level"] == "intermediate"
+    assert client.post("/api/v1/assessments", headers=h, json={"skill": "SQL", "level": "guru"}).status_code == 422
+
+
+def test_failed_answers_keep_level_and_injection_is_zeroed(seeker, fake_llm):
     h = seeker["headers"]
     aid = client.post("/api/v1/assessments", headers=h, json={"skill": "SQL"}).json()["assessment_id"]
     step = client.post(f"/api/v1/assessments/{aid}/answer", headers=h, json={"answer": "no idea"}).json()
-    assert step["last_score"] == 0.0 and step["difficulty"] == "intermediate"   # advanced -> intermediate
+    assert step["last_score"] == 0.0 and step["difficulty"] == "advanced"   # stays at the claimed level
     calls = fake_llm.grade_calls
     step = client.post(
         f"/api/v1/assessments/{aid}/answer", headers=h,
@@ -202,11 +227,14 @@ def test_copilot_runs_assessment_in_chat(seeker, fake_llm):
     body = r.json()
     assert body["trace"][0]["tool"] == "start_skill_assessment"
     assert body["cards"][0]["type"] == "assessment_question"
+    # the question is shown once (in the card), not repeated in the reply text
+    assert body["cards"][0]["question"] not in body["reply"]
     conv = body["conversation_id"]
 
     # next message is graded directly (no agent), then "stop" abandons
     r = client.post("/api/v1/copilot/chat", headers=h, json={"message": "GOOD answer", "conversation_id": conv}).json()
     assert r["mode"] == "assessment" and r["cards"][0]["question_number"] == 2
+    assert r["cards"][0]["question"] not in r["reply"]
     r = client.post("/api/v1/copilot/chat", headers=h, json={"message": "stop", "conversation_id": conv}).json()
     assert r["mode"] == "assessment" and "Stopped" in r["reply"]
     with SessionLocal() as db:
@@ -215,6 +243,31 @@ def test_copilot_runs_assessment_in_chat(seeker, fake_llm):
     # chat is back to normal afterwards
     r = client.post("/api/v1/copilot/chat", headers=h, json={"message": "show my saved jobs", "conversation_id": conv}).json()
     assert r["mode"] == "fallback"
+
+
+def test_copilot_offers_harder_test_and_yes_starts_it(seeker, fake_llm):
+    h = seeker["headers"]
+    chat = lambda msg, conv=None: client.post(  # noqa: E731
+        "/api/v1/copilot/chat", headers=h, json={"message": msg, **({"conversation_id": conv} if conv else {})}
+    ).json()
+    r = chat("Verify my Python skill")
+    conv = r["conversation_id"]
+    assert r["cards"][0]["level"] == "intermediate"
+    for _ in range(5):
+        r = chat("GOOD answer", conv)
+    assert r["cards"][0]["type"] == "assessment_result" and r["cards"][0]["upgrade_to"] == "advanced"
+    assert "Reply **yes**" in r["reply"]
+
+    r = chat("Yes!", conv)
+    assert r["mode"] == "assessment" and r["cards"][0]["type"] == "assessment_question"
+    assert r["cards"][0]["level"] == "advanced" and r["cards"][0]["question_number"] == 1
+    chat("stop", conv)
+    # "yes" without a pending offer is just a normal message
+    assert chat("yes", conv)["mode"] != "assessment"
+
+    # an explicit level in the request is honoured
+    r = chat("Verify my Python skill at advanced level")
+    assert r["cards"][0]["level"] == "advanced"
 
 
 def test_ranking_context_uses_assessed_level_and_history(seeker):
@@ -265,3 +318,28 @@ def test_roadmap_strengthens_only_assessed_gaps():
     assert out[0]["kind"] == "strengthen" and out[0]["weaknesses"] == ["generators", "decorators"]
     assert out[0]["importance"] == 1.6
     assert assessment_candidates(profile, job, inputs, exclude={"python"}) == []
+
+
+def test_weaknesses_are_short_topic_names():
+    from app.services.assessment import clean_weaknesses
+
+    raw = [
+        "Failed to explain cluster geometry and noise handling",
+        "Cluster Geometry & Noise Handling",
+        "Did not provide a data preprocessing solution (e.g., StandardScaler)",
+        "Failed to identify the feature scaling issue due to differing numerical ranges",
+        "Density variations",
+        "Practical use case selection",
+    ]
+    out = clean_weaknesses(raw)
+    assert len(out) <= 4
+    assert out[0] == "Cluster geometry and noise handling"
+    assert all(not w.lower().startswith(("failed", "did not")) and len(w.split()) <= 5 for w in out)
+
+
+def test_live_feed_drops_out_of_domain_postings():
+    from app.services.live_jobs import is_in_domain
+
+    assert not is_in_domain({"title": "Housemaid", "skills": [], "family": None})
+    assert is_in_domain({"title": "Full-Stack Developer", "skills": [], "family": None})
+    assert is_in_domain({"title": "Store Manager", "skills": [("Excel", True)], "family": None})

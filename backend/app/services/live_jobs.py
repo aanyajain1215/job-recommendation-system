@@ -381,4 +381,24 @@ def live_candidates(db: Session, profile: Profile, limit: int) -> list[Job]:
         extra, _t = search_postings(second, page=1, page_size=10)
         seen = {p.get("external_id") for p in postings}
         postings = postings + [p for p in extra if p.get("external_id") not in seen]
+    # Adzuna's keyword search is fuzzy and can return unrelated work (e.g.
+    # housekeeping ads). A recommendation must be in the platform's domain:
+    # it needs at least one known skill or a recognised job family.
+    postings = [p for p in postings if is_in_domain(p)]
     return [transient_job(db, p) for p in postings[: limit + 10]]
+
+
+_TECH_TITLE = re.compile(
+    r"\b(develop(er|ment)|engineer(ing)?|software|programmer|coder|data|analyst|analytics|"
+    r"scientist|machine learning|ml|ai|devops|sre|cloud|security|cyber|full[\s-]?stack|"
+    r"front[\s-]?end|back[\s-]?end|web|mobile|android|ios|qa|test(er|ing)|architect|it)\b",
+    re.I,
+)
+
+
+def is_in_domain(posting: dict) -> bool:
+    return (
+        bool(posting.get("skills"))
+        or bool(posting.get("family"))
+        or bool(_TECH_TITLE.search(str(posting.get("title") or "")))
+    )

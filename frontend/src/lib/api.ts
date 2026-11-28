@@ -122,6 +122,27 @@ export async function fetchReadiness(
 
 // ---------------- Profiles API ---------------- //
 
+/** Fetch the signed-in user's resume file. A plain <a href> can't send the
+ *  Bearer token, so the file is fetched here and handed back as a Blob. */
+export async function fetchMyResume(
+  resumeUrl: string,
+  token: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const base = getBrowserApiBaseUrl();
+  const res = await fetch(`${base}${resumeUrl}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Could not load the resume" }));
+    throw new Error(err.detail || "Could not load the resume");
+  }
+  const disposition = res.headers.get("content-disposition") ?? "";
+  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+  const filename = match ? decodeURIComponent(match[1]) : "resume";
+  return { blob: await res.blob(), filename };
+}
+
 export async function getMyProfile(token: string): Promise<ProfileDetail> {
   const base = getBrowserApiBaseUrl();
   const res = await fetch(`${base}/api/v1/profiles/me`, {

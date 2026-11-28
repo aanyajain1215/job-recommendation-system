@@ -20,6 +20,9 @@ _ASSESS = re.compile(
     r"(?:\s+(?:skills?|proficiency|level|knowledge))?\s*[.?!]*$",
     re.I,
 )
+_LEVEL_WORD = re.compile(
+    r"\s*\b(?:at|on|for|in)?\s*(?:an?\s+|the\s+)?(beginner|intermediate|advanced)(?:\s+level)?\b\s*", re.I
+)
 _REMEMBER = re.compile(r"^\s*(?:please\s+)?remember(?:\s+that)?\s*[:,-]?\s+(.+)$", re.I)
 _TAILOR = re.compile(r"\b(?:tailor|optimi[sz]e|improve|ats)\b.*\bresume\b.*?(\d+)?\s*$|\bresume\b.*\b(?:for|to)\b.*?(\d+)", re.I)
 _ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4,
@@ -78,13 +81,18 @@ def route(ctx: AgentContext, message: str) -> tuple[str, list[dict[str, Any]], l
 
     if m := _ASSESS.search(text):
         skill = m.group(1).strip(" .?!")
-        r = _run(ctx, trace, "start_skill_assessment", {"skill": skill})
+        args: dict[str, Any] = {"skill": skill}
+        if lv := _LEVEL_WORD.search(skill):  # "Python at advanced level"
+            bare = re.sub(r"\s+(?:skills?|proficiency|knowledge)$", "", _LEVEL_WORD.sub(" ", skill).strip(" .?!"), flags=re.I)
+            args = {"skill": bare, "level": lv.group(1).lower()}
+        r = _run(ctx, trace, "start_skill_assessment", args)
         if not r.ok:
             return r.data.get("error") or "Could not start the assessment.", [], trace
         q = r.cards[0] if r.cards else {}
         reply = (
-            f"Let us verify your {r.data.get('skill')}: {q.get('total_questions', 5)} questions that adapt to your answers.\n\n"
-            f"Question 1 ({q.get('difficulty')}, {q.get('question_type')}):\n{r.data.get('question')}\n\n(Type 'stop' to end.)"
+            f"Let us verify your {r.data.get('skill')}: {q.get('total_questions', 5)} questions, all at "
+            f"{str(r.data.get('level', '')).capitalize()} level. "
+            "Question 1 is below - type your answer here (or 'stop' to end)."
         )
         return reply, r.cards, trace
 

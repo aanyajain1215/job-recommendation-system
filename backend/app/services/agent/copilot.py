@@ -84,8 +84,9 @@ Hard rules:
    experience_level="entry". Each job carries its `level`; never present a senior/lead role to a fresher.
 11. Career/domain switchers: use career_direction_gap for "what do I need for <role>" and their target roles;
    live listings (`live_listing: true`) can be opened via their link but not saved or resume-tailored.
-12. Skill assessments: when the user asks to verify/test a skill, call start_skill_assessment and show the
-   first question exactly as returned. Never answer assessment questions yourself and never grade answers."""
+12. Skill assessments: when the user asks to verify/test a skill, call start_skill_assessment (at their claimed
+   level; pass `level` only if they ask for a specific or harder level). The question is
+   shown to the user in a card: reply with ONE short line and do NOT repeat the question text. Never answer assessment questions yourself and never grade answers."""
 
 
 # ---------------------------------------------------------------------------
@@ -387,7 +388,7 @@ def _assessment_turn(db: Session, conv: CopilotConversation, ctx: AgentContext, 
         return None
     running = svc.active_assessment(db, profile_id, conv.id)
     if running is None:
-        return None
+        return _upgrade_turn(db, conv, ctx, message)
     trace = [{"tool": "skill_assessment", "args": {}, "ok": True, "ms": 0, "writes": True, "error": None}]
     if message.strip().lower().rstrip(".!") in _STOP:
         view = svc.abandon(db, ctx.user.id, running.id)
@@ -404,21 +405,62 @@ def _assessment_turn(db: Session, conv: CopilotConversation, ctx: AgentContext, 
     if view.get("last_feedback"):
         head += f" {view['last_feedback']}"
     if view["status"] == "completed":
+        pct = round(100 * float(view["score"] or 0))
+        outcome = "passed" if view.get("passed") else f"below the {round(100 * view.get('pass_score', 0.6))}% pass mark"
         reply = (
-            f"{head}\n\nAssessment complete — {view['skill']}: assessed **{view['assessed_level']}** "
-            f"(you claimed {view.get('claimed_level') or 'no level'}), overall {round(100 * float(view['score'] or 0))}%."
+            f"{head}\n\nAssessment complete — {view['skill']} at {str(view['level']).capitalize()} level: "
+            f"{pct}% ({outcome}). Verified level: **{str(view['assessed_level']).capitalize()}**."
         )
         if view.get("weaknesses"):
             reply += " Work on: " + ", ".join(view["weaknesses"][:4]) + "."
-        reply += " Your matches and roadmaps now use the assessed level."
+        reply += " Your matches and roadmaps now use the verified level."
+        if view.get("upgrade_to"):
+            up = str(view["upgrade_to"]).capitalize()
+            reply += (
+                f"\n\nExcellent score! You look ready for a harder test. "
+                f"Reply **yes** to start the {up} {view['skill']} test now."
+            )
         card = {"type": "assessment_result", **view}
     else:
-        reply = (
-            f"{head}\n\nQuestion {view['question_number']}/{view['total_questions']} "
-            f"({view['difficulty']}, {view['question_type']}):\n{view['question']}\n\n(Type 'stop' to end.)"
-        )
+        reply = f"{head}\n\nQuestion {view['question_number']}/{view['total_questions']} is below (type 'stop' to end)."
         card = {"type": "assessment_question", **view}
     return _persist_reply(db, conv, ctx, reply=reply, cards=[card], trace=trace, mode="assessment")
+
+
+_YES = {"yes", "y", "yeah", "yep", "yup", "sure", "ok", "okay", "yes please", "go", "start", "do it",
+        "let's do it", "lets do it", "let's go", "lets go", "go ahead", "start it", "start the test"}
+
+
+def _upgrade_turn(db: Session, conv: CopilotConversation, ctx: AgentContext, message: str) -> TurnResult | None:
+    """'yes' right after a result that offered a harder test starts that test."""
+    from app.services import assessment as svc
+
+    if message.strip().lower().rstrip(".!") not in _YES:
+        return None
+    last = db.scalar(
+        select(CopilotMessage)
+        .where(CopilotMessage.conversation_id == conv.id, CopilotMessage.role == "assistant")
+        .order_by(CopilotMessage.created_at.desc())
+        .limit(1)
+    )
+    cards = ((last.meta or {}).get("cards") or []) if last is not None else []
+    offer = next((c for c in cards if c.get("type") == "assessment_result" and c.get("upgrade_to")), None)
+    if offer is None:
+        return None
+    trace = [{"tool": "start_skill_assessment", "args": {"skill": offer["skill"], "level": offer["upgrade_to"]},
+              "ok": True, "ms": 0, "writes": True, "error": None}]
+    try:
+        view = svc.start(db, ctx.user.id, offer["skill"], conversation_id=conv.id, level=offer["upgrade_to"])
+    except svc.AssessmentError as exc:
+        trace[0].update(ok=False, error=str(exc))
+        return _persist_reply(db, conv, ctx, reply=str(exc), cards=[], trace=trace, mode="assessment")
+    reply = (
+        f"Starting the {str(view['level']).capitalize()} {view['skill']} test: {view['total_questions']} questions, "
+        f"all at {str(view['level']).capitalize()} level. Question 1 is below (type 'stop' to end)."
+    )
+    return _persist_reply(
+        db, conv, ctx, reply=reply, cards=[{"type": "assessment_question", **view}], trace=trace, mode="assessment"
+    )
 
 
 def _finish_fallback(
