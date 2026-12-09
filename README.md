@@ -201,6 +201,7 @@ npm run build
 
 ## Additional docs
 
+- [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md) — **start here**: how the app works for job seekers, recruiters and admins, native vs Adzuna jobs, and every ML model with how they feed each other
 - [`docs/DESIGN.md`](docs/DESIGN.md) — original/expanded technical design (historical reference)
 - [`docs/PROJECT_STATE.md`](docs/PROJECT_STATE.md) — project state snapshot and operational notes
 - [`docs/RANKING_OVERHAUL.md`](docs/RANKING_OVERHAUL.md) — Dec 2026 ranking overhaul: separate native / Adzuna ranking, models and results, migration 0021, cut-over and rollback
