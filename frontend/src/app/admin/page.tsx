@@ -82,6 +82,7 @@ import {
   Zap,
 } from "lucide-react";
 import AdminReportedJobs from "@/components/admin-reported-jobs";
+import AdminRankingConfig from "@/components/admin-ranking-config";
 
 const TABS = [
   { id: "pulse", label: "Pulse", icon: LayoutDashboard },
@@ -2550,11 +2551,12 @@ export default function AdminPage() {
       {/* ---------------- Weights & Models ---------------- */}
       {activeTab === "config" && (
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {token && <AdminRankingConfig token={token} />}
           <section className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-5">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-zinc-300">
                 <Wrench className="h-4 w-4 text-teal-400" />
-                Scoring weights
+                Legacy component weights
               </h2>
               <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-300">
                 source: {config?.source ?? "—"}
@@ -2617,9 +2619,9 @@ export default function AdminPage() {
                   </button>
                 </div>
                 <p className="mt-3 text-[11px] leading-relaxed text-zinc-600">
-                  M4 bounds track this baseline: each feedback step stays within [
-                  {config.m4.bounds[0]}×, {config.m4.bounds[1]}×] with η=
-                  {config.m4.learning_rate} and shrinkage n/(n+{config.m4.shrinkage_k}).
+                  Used only by the skill-gap readiness fallback when a learned ranking model is not installed.
+                  Job ranking uses the learned models above; feedback-based weight personalisation (M4) is
+                  turned off.
                 </p>
               </>
             )}

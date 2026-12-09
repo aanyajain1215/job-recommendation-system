@@ -13,14 +13,27 @@ export interface Skill {
 export interface ProfileSkillItem {
   skill_name: string;
   category?: string | null;
-  /** Claimed by you / extracted from the resume (editable). */
-  proficiency_level?: ProficiencyLevel | null;
+  /** Experience with this skill in months; null = "Experience not set". */
+  experience_months?: number | null;
+  /** Older field (years); sent as null when months are given or cleared. */
   years_of_experience?: number | null;
-  /** Verified by a Copilot skill assessment (read-only). */
+  /** Read-only: level implied by the experience (learned bands); null when not set. */
+  experience_level?: ProficiencyLevel | null;
+  /** Read-only legacy mirror of experience_level. */
+  proficiency_level?: ProficiencyLevel | null;
+  /** Read-only: latest MCQ-verified level and its 0-100 proficiency score. */
   assessed_proficiency_level?: ProficiencyLevel | null;
+  verified_score?: number | null;
+  verified_assessment_id?: string | null;
   assessed_at?: string | null;
   assessment_weaknesses?: string[] | null;
+  source?: string | null;
 }
+
+export type EducationLevel = "high_school" | "diploma" | "bachelor" | "master" | "doctorate";
+export type WorkModePref = "remote" | "hybrid" | "onsite";
+export type JobTypePref = "full_time" | "part_time" | "internship" | "contract" | "temporary";
+export type LevelBands = Record<string, { from_months: number; to_months: number | null }>;
 
 export type EmploymentKind = "full_time" | "part_time" | "internship" | "freelance";
 
@@ -90,6 +103,20 @@ export interface ProfileDetail {
   career_interests?: string[] | null;
   learning_skills?: string[] | null;
   target_family?: string | null;
+  /** Eligibility: auto-filled from the resume ("resume") or entered ("user"). */
+  graduation_year?: number | null;
+  graduation_year_source?: string | null;
+  education_level?: EducationLevel | null;
+  education_level_source?: string | null;
+  career_stage?: "student_final" | "student_early" | "fresher" | "experienced" | "unknown" | null;
+  /** Career-goal preferences used to rank live jobs. */
+  preferred_locations?: string[] | null;
+  expected_salary_min?: number | null;
+  expected_salary_max?: number | null;
+  expected_salary_currency?: string | null;
+  preferred_employment_types?: JobTypePref[] | null;
+  preferred_work_modes?: WorkModePref[] | null;
+  experience_level_bands?: LevelBands | null;
 }
 
 export interface ProfileUpdatePayload {
@@ -106,6 +133,16 @@ export interface ProfileUpdatePayload {
   target_roles?: string[];
   career_interests?: string[];
   learning_skills?: string[];
+  /** 0 clears. */
+  graduation_year?: number | null;
+  /** "" clears. */
+  education_level?: EducationLevel | "" | null;
+  preferred_locations?: string[];
+  expected_salary_min?: number | null;
+  expected_salary_max?: number | null;
+  expected_salary_currency?: string | null;
+  preferred_employment_types?: JobTypePref[];
+  preferred_work_modes?: WorkModePref[];
 }
 
 export interface CompanySummary {
@@ -181,13 +218,17 @@ export interface JobSkillRequirement {
   skill_name: string;
   category?: string | null;
   is_required: boolean;
+  /** Legacy; no longer used for ranking. */
   importance_weight: number;
+  /** Level the employer requires; null = implied by the role's seniority. */
+  required_proficiency?: ProficiencyLevel | null;
 }
 
 export interface JobSkillInput {
   skill_name: string;
   is_required?: boolean;
   importance_weight?: number;
+  required_proficiency?: ProficiencyLevel | null;
 }
 
 export interface JobCreatePayload {
@@ -278,12 +319,18 @@ export interface JobDetail {
   open_reports?: number | null;
 }
 
+/** Outcome of the live Adzuna leg of a search (shown so a provider failure
+ * is never mistaken for "no jobs"). */
+export type LiveStatus = "ok" | "no_results" | "unavailable" | "rejected" | "not_configured" | "skipped";
+
 export interface JobListResponse {
   items: JobDetail[];
   total: number;
   page: number;
   page_size: number;
   total_pages: number;
+  live_status?: LiveStatus;
+  live_message?: string | null;
 }
 
 /** §12 explanation contract — components verbatim from the deterministic scorer. */
@@ -303,7 +350,8 @@ export interface RecommendationItem {
   job: JobDetail;
   match_score: number;
   skill_match_score: number;
-  content_similarity_score: number;
+  /** Resume-job text fit (cross-encoder) %; null for platform jobs, which are ranked on skill evidence. */
+  content_similarity_score: number | null;
   matched_skills: string[];
   missing_skills: string[];
   match_reasons: string[];
@@ -318,6 +366,86 @@ export interface RecommendationItem {
   model_version?: string | null;
   /** Exploration propensity for this slot (1.0 = always shown; logged for IPS). */
   propensity?: number | null;
+  /** Which learned ranking produced the item. */
+  source_group?: "native" | "adzuna" | null;
+  /** native: recruiter-model suitability; adzuna: criteria fit x preferences. */
+  ranking?: NativeSuitability | ExternalRanking | null;
+}
+
+/** One required / nice-to-have skill of a platform job, against the candidate's evidence. */
+export interface SuitabilitySkill {
+  skill: string;
+  required: boolean;
+  required_level: ProficiencyLevel;
+  has_skill: boolean;
+  verified_level: ProficiencyLevel | null;
+  verified_score: number | null;
+  experience_months: number | null;
+  experience_level: ProficiencyLevel | null;
+  /** Most likely evidence category, e.g. verified_at, exp_below, missing. */
+  category: string;
+  category_probs: Record<string, number>;
+  /** Utility points this skill adds or removes. */
+  contribution: number;
+}
+
+/** Recruiter-model suitability: the same object the candidate and the employer see. */
+export interface NativeSuitability {
+  score: number;
+  p_shortlist: number;
+  context: "internship" | "entry" | "mid";
+  stage: string;
+  verified_skills: SuitabilitySkill[];
+  unverified_skills: SuitabilitySkill[];
+  missing_skills: SuitabilitySkill[];
+  stage_contribution: number;
+  model: string;
+  provenance: string | null;
+  /** Bar for a strong match on this job: the chance of a candidate with every required
+   *  skill verified at exactly the required level (same model, same career stage). */
+  reference_p_shortlist?: number | null;
+  reference_score?: number | null;
+  strong?: boolean;
+}
+
+/** External (Adzuna) job ranking: P(fit) on the agreed criteria x P(apply) on preferences. */
+/** Admin: multipliers on the learned external-ranking criteria (1 = as learned, 0 = off). */
+export interface ExternalRankingConfig {
+  fit_multipliers: Record<string, number>;
+  preference_multipliers: Record<string, number>;
+  use_preference: boolean;
+  strong_fit_threshold: number | null;
+}
+
+export interface RankingConfigResponse {
+  config: ExternalRankingConfig;
+  defaults: ExternalRankingConfig;
+  fit_criteria: string[];
+  preference_criteria: string[];
+  max_multiplier: number;
+  criteria_ranker_available: boolean;
+  learned: {
+    model?: string | null;
+    version?: string | null;
+    importance_by_criterion: Record<string, number> | null;
+    strong_match_threshold: number | null;
+    test_metrics: Record<string, number> | null;
+  } | null;
+  preference_model_provenance: string | null;
+}
+
+export interface ExternalRanking {
+  p_fit: number | null;
+  p_apply: number | null;
+  match: number;
+  strong: boolean;
+  /** Logit points per criterion (skills, education, experience, ...). */
+  fit_by_criterion: Record<string, number>;
+  preference_terms: Record<string, number>;
+  text_fit: number | null;
+  matched_skills: string[];
+  missing_skills: string[];
+  notes: string[];
 }
 
 export interface RecommendationFeedResponse {
@@ -329,8 +457,11 @@ export interface RecommendationFeedResponse {
   /** Phase 3: actual rerank strategy + model version behind this feed. */
   strategy?: string;
   model_version?: string | null;
-  /** Set when the feed includes an exploratory slot (propensity logged). */
+  /** Notes about the feed (data provenance, live-search problems). */
   personalization_note?: string | null;
+  native_count?: number;
+  external_count?: number;
+  live_status?: LiveStatus;
 }
 
 export type ApplicationStatus =
@@ -439,14 +570,15 @@ export interface TalentCandidate {
   email?: string | null;
   status: ApplicationStatus;
   applied_at: string;
-  /** Same 0-100 scale the candidate sees for this job. */
+  /** 100 x P(shortlist) from the recruiter model: the same number the candidate sees. */
   fit_score: number;
-  /** Per-component 0-100 breakdown (the explainable-fit bars). */
+  /** Per skill: probability (0-100) of the most likely evidence category. */
   components: Record<string, number>;
   matched_skills: string[];
   missing_required: string[];
-  /** Skills the candidate lacks but can transfer into (skill2vec adjacency). */
   transferable: string[];
+  /** Verified / unverified / missing skills against the levels this posting requires. */
+  suitability?: NativeSuitability | null;
 }
 
 export interface PostingTalent {
@@ -538,6 +670,8 @@ export interface PostingPerformance {
 export interface WhatIfRequest {
   /** Canonical required-skill names to un-require. */
   drop_required_skills?: string[];
+  /** Skill name -> level to require instead. */
+  required_levels?: Record<string, ProficiencyLevel>;
   experience_level?: ExperienceLevel | null;
   is_remote?: boolean | null;
   salary_min?: number | null;
@@ -617,6 +751,10 @@ export interface GapResponse {
     source: string;
     gap_years: number;
   } | null;
+  /** Platform jobs: recruiter-model breakdown; match_score is then 100 x P(shortlist). */
+  suitability?: NativeSuitability | null;
+  /** External (Adzuna) jobs: criteria fit x preference, the same score the feed shows. */
+  external_ranking?: ExternalRanking | null;
 }
 
 export interface RoadmapStep {
@@ -661,74 +799,6 @@ export interface StepCompleteResponse {
   path_status: string;
   steps_done: number;
   steps_total: number;
-}
-
-export interface SkillMutation {
-  name: string;
-  level?: ProficiencyLevel;
-  years?: number | null;
-}
-
-export interface SimulateRequest {
-  add_skills?: SkillMutation[];
-  remove_skills?: string[];
-  expected_salary?: { min?: number | null; max?: number | null; currency?: string | null } | null;
-  location?: string | null;
-  work_mode?: "remote" | "hybrid" | "onsite" | null;
-  target_family?: string | null;
-  add_project?: { name?: string; description?: string; skills?: string[] } | null;
-  add_cert?: { name?: string; issuer?: string } | null;
-  target_job_id?: string | null;
-}
-
-export interface SimulateDelta {
-  job_id: string;
-  job_title: string;
-  before: number;
-  after: number;
-  delta: number;
-  band_before: string;
-  band_after: string;
-  band_changed: boolean;
-  newly_eligible: boolean;
-  lost: boolean;
-}
-
-export interface SimulateTarget {
-  job_id: string;
-  job_title: string;
-  before: number;
-  after: number;
-  delta: number;
-  band_before: string;
-  band_after: string;
-  per_skill: { skill: string; score: number; band: string }[];
-}
-
-export interface ResultDelta {
-  before: { mean_score: number; band_counts: Record<string, number> };
-  after: { mean_score: number; band_counts: Record<string, number> };
-  deltas: SimulateDelta[];
-  target: SimulateTarget | null;
-  mutation: Record<string, unknown>;
-}
-
-export interface SimulateResponse {
-  id: string | null;
-  mutation: Record<string, unknown>;
-  result_delta: ResultDelta;
-}
-
-export interface SimulationListItem {
-  id: string;
-  mutation: Record<string, unknown>;
-  result_delta: ResultDelta;
-  created_at: string;
-}
-
-export interface SimulationListResponse {
-  items: SimulationListItem[];
-  total: number;
 }
 
 export interface FamilySuggestion {
@@ -823,6 +893,8 @@ export interface JobNlResponse {
   mode: "llm" | "fts";
   parsed_filters: Record<string, unknown>;
   q: string;
+  live_status?: LiveStatus;
+  live_message?: string | null;
 }
 
 export interface AtsCheck {

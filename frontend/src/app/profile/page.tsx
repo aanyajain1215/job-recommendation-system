@@ -6,21 +6,19 @@ import { useAuth } from "@/lib/auth-context";
 import {
   fetchMyResume,
   getMyProfile,
-  getSkills,
   reparseResume,
   updateMyProfile,
   uploadResume,
 } from "@/lib/api";
 import {
   EducationItem,
+  EducationLevel,
   ExperienceItem,
   ProfileDetail,
   ProfileSkillItem,
-  Skill,
+  ProfileUpdatePayload,
 } from "@/lib/types";
-import Link from "next/link";
 import {
-  BadgeCheck,
   Briefcase,
   CheckCircle2,
   FileCheck,
@@ -34,6 +32,34 @@ import {
   User as UserIcon,
 } from "lucide-react";
 import CareerGoalsSection from "@/components/career-goals-section";
+import EligibilityPreferencesSection, { type EligibilityPrefs } from "@/components/eligibility-preferences-section";
+import { SkillExperienceTable } from "@/components/skill-experience-table";
+import { useSkillSuggestions } from "@/components/required-level-select";
+
+const EMPTY_PREFS: EligibilityPrefs = {
+  graduationYear: "",
+  educationLevel: "",
+  preferredLocations: [],
+  salaryMin: "",
+  salaryMax: "",
+  salaryCurrency: "INR",
+  jobTypes: [],
+  workModes: [],
+};
+
+const prefsFrom = (d: ProfileDetail): EligibilityPrefs => ({
+  graduationYear: d.graduation_year ?? "",
+  graduationYearSource: d.graduation_year_source,
+  educationLevel: d.education_level ?? "",
+  educationLevelSource: d.education_level_source,
+  careerStage: d.career_stage,
+  preferredLocations: d.preferred_locations ?? [],
+  salaryMin: d.expected_salary_min ?? "",
+  salaryMax: d.expected_salary_max ?? "",
+  salaryCurrency: d.expected_salary_currency || "INR",
+  jobTypes: d.preferred_employment_types ?? [],
+  workModes: d.preferred_work_modes ?? [],
+});
 
 /** Server-side limits from ProfileUpdateRequest, enforced client-side so an
  *  over-long parsed value can never 422 the Save. */
@@ -89,7 +115,10 @@ export default function ProfilePage() {
   // Skills
   const [skills, setSkills] = useState<ProfileSkillItem[]>([]);
   const [skillSearch, setSkillSearch] = useState("");
-  const [suggestedSkills, setSuggestedSkills] = useState<Skill[]>([]);
+  const suggestedSkills = useSkillSuggestions(skillSearch);
+
+  // Eligibility + job preferences
+  const [prefs, setPrefs] = useState<EligibilityPrefs>(EMPTY_PREFS);
 
   // Education & Experience
   const [education, setEducation] = useState<EducationItem[]>([]);
@@ -118,6 +147,7 @@ export default function ProfilePage() {
           setTargetRoles(data.target_roles || []);
           setCareerInterests(data.career_interests || []);
           setLearningSkills(data.learning_skills || []);
+          setPrefs(prefsFrom(data));
         })
         .catch((err) => {
           setMessage({ type: "error", text: err.message });
@@ -126,50 +156,31 @@ export default function ProfilePage() {
     }
   }, [user, token, isAuthLoading, router]);
 
-  // Autocomplete skills search
-  useEffect(() => {
-    if (skillSearch.trim().length > 1) {
-      getSkills(skillSearch.trim()).then((items) => setSuggestedSkills(items));
-    } else {
-      setSuggestedSkills([]);
-    }
-  }, [skillSearch]);
-
   const handleAddSkill = (skillName: string, category?: string | null) => {
     const trimmed = skillName.trim();
     if (!trimmed) return;
     if (skills.some((s) => s.skill_name.toLowerCase() === trimmed.toLowerCase())) {
       setSkillSearch("");
-      setSuggestedSkills([]);
       return;
     }
 
+    // Experience starts "not set": never a guessed default.
     setSkills([
       ...skills,
-      {
-        skill_name: trimmed,
-        category: category || undefined,
-        proficiency_level: "intermediate",
-        years_of_experience: 2,
-      },
+      { skill_name: trimmed, category: category || undefined, experience_months: null, years_of_experience: null },
     ]);
     setSkillSearch("");
-    setSuggestedSkills([]);
   };
 
   const handleRemoveSkill = (indexToRemove: number) => {
     setSkills(skills.filter((_, idx) => idx !== indexToRemove));
   };
 
-  const handleUpdateSkill = (
-    index: number,
-    field: "proficiency_level" | "years_of_experience",
-    value: unknown
-  ) => {
-    const updated = [...skills];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    updated[index] = { ...updated[index], [field]: value as any };
-    setSkills(updated);
+  /** Months are the source of truth; years are cleared so the server never falls back to an old value. */
+  const handleSkillMonths = (index: number, months: number | null) => {
+    setSkills((prev) =>
+      prev.map((s, i) => (i === index ? { ...s, experience_months: months, years_of_experience: null } : s)),
+    );
   };
 
   const handleAddEducation = () => {
@@ -211,6 +222,15 @@ export default function ProfilePage() {
 
     if (data.years_of_experience != null) setYearsOfExp(data.years_of_experience);
     if (data.skills?.length) setSkills(data.skills);
+    // eligibility comes from the parse (a value you entered yourself is kept by the server)
+    setPrefs((p) => ({
+      ...p,
+      graduationYear: data.graduation_year ?? p.graduationYear,
+      graduationYearSource: data.graduation_year != null ? data.graduation_year_source : p.graduationYearSource,
+      educationLevel: data.education_level ?? p.educationLevel,
+      educationLevelSource: data.education_level != null ? data.education_level_source : p.educationLevelSource,
+      careerStage: data.career_stage ?? p.careerStage,
+    }));
     if (data.education?.length) setEducation(data.education.map(normalizeEducation));
     if (data.work_experience?.length) setExperience(data.work_experience.map(normalizeExperience));
   };
@@ -350,29 +370,46 @@ export default function ProfilePage() {
     e.preventDefault();
     if (!token) return;
 
+    if (prefs.salaryMin !== "" && prefs.salaryMax !== "" && Number(prefs.salaryMin) > Number(prefs.salaryMax)) {
+      setMessage({ type: "error", text: "Expected salary: the lower bound is above the upper bound." });
+      return;
+    }
+
     setIsSaving(true);
     setMessage(null);
 
+    const payload: ProfileUpdatePayload = {
+      first_name: firstName,
+      last_name: lastName,
+      headline,
+      bio,
+      location,
+      phone,
+      years_of_experience: yearsOfExp === "" ? null : Number(yearsOfExp),
+      skills,
+      education,
+      work_experience: experience,
+      target_roles: targetRoles,
+      career_interests: careerInterests,
+      learning_skills: learningSkills,
+      preferred_locations: prefs.preferredLocations,
+      expected_salary_min: prefs.salaryMin === "" ? null : Number(prefs.salaryMin),
+      expected_salary_max: prefs.salaryMax === "" ? null : Number(prefs.salaryMax),
+      expected_salary_currency: prefs.salaryCurrency,
+      preferred_employment_types: prefs.jobTypes,
+      preferred_work_modes: prefs.workModes,
+    };
+    // Eligibility is sent only when you changed it, so a resume value stays marked "from resume".
+    const gradNow = prefs.graduationYear === "" ? null : Number(prefs.graduationYear);
+    if (gradNow !== (profile?.graduation_year ?? null)) payload.graduation_year = gradNow ?? 0;
+    const eduNow = (prefs.educationLevel || null) as EducationLevel | null;
+    if (eduNow !== (profile?.education_level ?? null)) payload.education_level = eduNow ?? "";
+
     try {
-      const res = await updateMyProfile(
-        {
-          first_name: firstName,
-          last_name: lastName,
-          headline,
-          bio,
-          location,
-          phone,
-          years_of_experience: yearsOfExp === "" ? null : Number(yearsOfExp),
-          skills,
-          education,
-          work_experience: experience,
-          target_roles: targetRoles,
-          career_interests: careerInterests,
-          learning_skills: learningSkills,
-        },
-        token
-      );
+      const res = await updateMyProfile(payload, token);
       setProfile(res);
+      setSkills(res.skills || []);
+      setPrefs(prefsFrom(res));
       setMessage({ type: "success", text: "Profile updated successfully!" });
     } catch (err: unknown) {
       if (err instanceof Error) {
@@ -639,10 +676,10 @@ export default function ProfilePage() {
         <section className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6 backdrop-blur">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-lg font-semibold text-zinc-100">Skills & Proficiencies</h2>
+              <h2 className="text-lg font-semibold text-zinc-100">Skills &amp; Experience</h2>
               <p className="mt-1 text-xs text-zinc-400">
-                Used to match your profile with relevant job openings. Add any skill you have —
-                including ones that are not on your resume.
+                Set how long you have used each skill. The level shown under &quot;From experience&quot; follows
+                from that; a short MCQ test verifies it. Employers see both, separately.
               </p>
             </div>
             <span className="text-xs font-medium text-teal-400">
@@ -693,80 +730,13 @@ export default function ProfilePage() {
             )}
           </div>
 
-          {/* Tagged Skills List */}
-          <div className="mt-4 space-y-2">
-            {skills.map((skill, index) => (
-              <div
-                key={index}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-zinc-800/80 bg-zinc-950/50 p-3"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-sm text-zinc-100">{skill.skill_name}</span>
-                  {skill.category && (
-                    <span className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] uppercase text-zinc-400">
-                      {skill.category}
-                    </span>
-                  )}
-                  {skill.assessed_proficiency_level ? (
-                    <span
-                      title={
-                        skill.assessment_weaknesses?.length
-                          ? `Work on: ${skill.assessment_weaknesses.join(", ")}`
-                          : "Verified by a Copilot skill assessment"
-                      }
-                      className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold capitalize text-emerald-300"
-                    >
-                      <BadgeCheck className="h-3 w-3" /> Verified: {skill.assessed_proficiency_level}
-                    </span>
-                  ) : null}
-                  <Link
-                    href={`/copilot?assess=${encodeURIComponent(skill.skill_name)}`}
-                    className="text-[11px] font-medium text-teal-400 hover:text-teal-300"
-                    title="5 multiple-choice questions at your claimed level in the Copilot (basics, find the output, tricky concepts, pick the right code)"
-                  >
-                    {skill.assessed_proficiency_level ? "Re-verify" : "Verify level"}
-                  </Link>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="text-[10px] uppercase tracking-wider text-zinc-500">Claimed</span>
-                  <select
-                    value={skill.proficiency_level || "intermediate"}
-                    onChange={(e) =>
-                      handleUpdateSkill(index, "proficiency_level", e.target.value)
-                    }
-                    className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-200 focus:outline-none"
-                  >
-                    <option value="beginner">Beginner</option>
-                    <option value="intermediate">Intermediate</option>
-                    <option value="advanced">Advanced</option>
-                    <option value="expert">Expert</option>
-                  </select>
-
-                  <div className="flex items-center gap-1 text-xs text-zinc-400">
-                    <input
-                      type="number"
-                      min="0"
-                      max="30"
-                      value={skill.years_of_experience ?? 2}
-                      onChange={(e) =>
-                        handleUpdateSkill(index, "years_of_experience", Number(e.target.value))
-                      }
-                      className="w-12 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-1 text-xs text-zinc-200 text-center focus:outline-none"
-                    />
-                    <span>yrs</span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveSkill(index)}
-                    className="p-1 text-zinc-500 hover:text-rose-400 transition-colors"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
+          <div className="mt-4">
+            <SkillExperienceTable
+              skills={skills}
+              bands={profile?.experience_level_bands}
+              onChange={handleSkillMonths}
+              onRemove={handleRemoveSkill}
+            />
           </div>
         </section>
 
@@ -780,6 +750,8 @@ export default function ProfilePage() {
           setLearning={setLearningSkills}
           haveSkills={skills.map((s) => s.skill_name)}
         />
+
+        <EligibilityPreferencesSection value={prefs} onChange={(patch) => setPrefs((p) => ({ ...p, ...patch }))} />
 
         {/* Work Experience */}
         <section className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6 backdrop-blur">

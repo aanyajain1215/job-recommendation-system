@@ -8,6 +8,7 @@ import { getJobGap } from "@/lib/api";
 import { GapResponse } from "@/lib/types";
 import { ExplanationCard } from "@/components/explanation-card";
 import { GapColumns } from "@/components/gap-columns";
+import { ExternalFitBreakdown, SuitabilityBreakdown } from "@/components/match-breakdown";
 import {
   AlertCircle,
   ArrowLeft,
@@ -109,7 +110,8 @@ export default function GapPage() {
           </h1>
           <div className="mt-4 flex flex-wrap gap-3 text-xs sm:text-sm">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-bold text-emerald-400">
-              <Zap className="h-3.5 w-3.5 fill-current" /> {gap.match_score}% Match
+              <Zap className="h-3.5 w-3.5 fill-current" />{" "}
+              {gap.suitability ? `${Math.round(gap.match_score)}% shortlist chance` : `${gap.match_score}% Match`}
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 font-semibold text-zinc-300">
               Skill match {gap.gap_score}%
@@ -159,6 +161,17 @@ export default function GapPage() {
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {gap.suitability && (
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5">
+            <SuitabilityBreakdown s={gap.suitability} />
+          </div>
+        )}
+        {gap.external_ranking && (
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5">
+            <ExternalFitBreakdown r={gap.external_ranking} />
           </div>
         )}
 

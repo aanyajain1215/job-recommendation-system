@@ -3,22 +3,25 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
-import { getRecommendations, submitFeedback, recordRecommendationEvent } from "@/lib/api";
-import { formatSalary, MATCH_TIER_META, matchTierOf, type MatchTier } from "@/lib/format";
+import { getRecommendations, recordRecommendationEvent, submitFeedback } from "@/lib/api";
+import { formatSalary } from "@/lib/format";
 import JobDetailModal from "@/components/job-detail-modal";
 import SkillGapChips from "@/components/skill-gap-chips";
-import {
+import { ExternalFitBreakdown, SuitabilityBreakdown } from "@/components/match-breakdown";
+import type {
+  ExternalRanking,
   FeedbackReason,
   JobDetail,
-  RecommendationFeedResponse,
+  NativeSuitability,
   RecommendationItem,
 } from "@/lib/types";
 import {
   AlertCircle,
   ArrowRight,
-  Briefcase,
-  CheckCircle2,
+  Building2,
+  ChevronDown,
   ChevronRight,
   Compass,
   ExternalLink,
@@ -26,7 +29,6 @@ import {
   MapPin,
   RefreshCw,
   Route,
-  SlidersHorizontal,
   Sparkles,
   Target,
   ThumbsDown,
@@ -36,7 +38,7 @@ import {
   Zap,
 } from "lucide-react";
 
-/** §16 feedback menu — every reason trains M4 (weights + skill affinities). */
+/** Feedback is stored for evaluation; it does not change ranking weights. */
 const FEEDBACK_REASONS: { value: FeedbackReason; label: string }[] = [
   { value: "relevant", label: "Relevant" },
   { value: "not_relevant", label: "Not relevant" },
@@ -48,176 +50,123 @@ const FEEDBACK_REASONS: { value: FeedbackReason; label: string }[] = [
   { value: "other", label: "Other" },
 ];
 
+const FEED_TIMEOUT_MS = 60_000;
+
+const isLive = (item: RecommendationItem) =>
+  item.source_group === "adzuna" || item.job.source === "adzuna" || item.job.id.startsWith("adzuna-");
+
 export default function RecommendationsPage() {
   const router = useRouter();
   const { user, token, isLoading: authLoading } = useAuth();
-  const [feed, setFeed] = useState<RecommendationFeedResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [minTier, setMinTier] = useState<MatchTier | "all">("all");
-  const [refreshing, setRefreshing] = useState(false);
-  const [feedbackMenu, setFeedbackMenu] = useState<string | null>(null);
-  const [sendingFeedbackId, setSendingFeedbackId] = useState<string | null>(null);
-  const [feedbackNotes, setFeedbackNotes] = useState<Record<string, string>>({});
   const [selectedJob, setSelectedJob] = useState<JobDetail | null>(null);
 
-  const fetchFeed = async () => {
-    if (!token) return;
-    try {
-      setError(null);
-      const data = await getRecommendations(token, 30);
+  useEffect(() => {
+    if (!authLoading && !user) router.push("/login");
+  }, [authLoading, user, router]);
+
+  const feedQuery = useQuery({
+    queryKey: ["recommendations", token],
+    enabled: Boolean(token),
+    retry: false,
+    staleTime: 5 * 60_000,
+    queryFn: async ({ signal }) => {
+      const data = await getRecommendations(token!, 30, AbortSignal.any([signal, AbortSignal.timeout(FEED_TIMEOUT_MS)]));
       data.items.forEach((it, idx) => {
         if (it.recommendation_id) {
           recordRecommendationEvent(
             { recommendation_id: it.recommendation_id, event_type: "impression", rank: idx + 1 },
-            token,
+            token!,
           ).catch(() => {});
         }
       });
-      setFeed(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load recommendations");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+      return data;
+    },
+  });
+  const feed = feedQuery.data;
 
-  useEffect(() => {
-    if (!authLoading) {
-      if (!user) {
-        router.push("/login");
-      } else {
-        fetchFeed();
-      }
-    }
-  }, [user, token, authLoading]);
-
-  const handleRefresh = () => {
-    setRefreshing(true);
-    fetchFeed();
-  };
-
-  const handleFeedback = async (jobId: string, reason: FeedbackReason, recommendationId?: string | null) => {
-    if (!token) return;
-    setSendingFeedbackId(jobId);
-    try {
-      const resp = await submitFeedback({ job_id: jobId, reason, recommendation_id: recommendationId ?? undefined }, token);
-      setFeedbackNotes((prev) => ({
-        ...prev,
-        [jobId]:
-          resp.personalization_note ||
-          `Recorded: ${reason.replace(/_/g, " ")} — tune it anytime in Settings.`,
-      }));
-      setFeedbackMenu(null);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to record feedback",
-      );
-      setFeedbackMenu(null);
-    } finally {
-      setSendingFeedbackId(null);
-    }
-  };
-
-  if (authLoading || (loading && !feed)) {
+  if (authLoading || (feedQuery.isPending && Boolean(token))) {
     return (
-      <div className="min-h-[70vh] flex flex-col items-center justify-center p-4">
+      <div className="flex min-h-[70vh] flex-col items-center justify-center p-4">
         <div className="relative">
-          <div className="h-16 w-16 rounded-full border-4 border-teal-500/20 border-t-teal-400 animate-spin" />
-          <Sparkles className="h-6 w-6 text-teal-400 absolute inset-0 m-auto animate-pulse" />
+          <div className="h-16 w-16 animate-spin rounded-full border-4 border-teal-500/20 border-t-teal-400" />
+          <Sparkles className="absolute inset-0 m-auto h-6 w-6 animate-pulse text-teal-400" />
         </div>
-        <p className="mt-4 text-sm text-zinc-400 font-medium">
-          Analyzing your skills & profile against open jobs...
-        </p>
+        <p className="mt-4 text-sm font-medium text-zinc-400">Finding your strong matches…</p>
       </div>
     );
   }
 
-  const filteredItems = (feed?.items || []).filter(
-    (item) =>
-      minTier === "all" ||
-      MATCH_TIER_META[matchTierOf(item)].rank >= MATCH_TIER_META[minTier].rank,
-  );
+  const error = feedQuery.error;
+  const timedOut = error instanceof DOMException && error.name === "TimeoutError";
+  const items = feed?.items ?? [];
+  const native = items.filter((it) => !isLive(it));
+  const live = items.filter(isLive);
 
   return (
     <div className="min-h-screen bg-zinc-950 pb-20 text-zinc-100">
-      {/* Top Hero Banner */}
-      <div className="relative overflow-hidden border-b border-zinc-800 bg-gradient-to-b from-teal-950/30 via-zinc-950 to-zinc-950 py-10 px-4 sm:px-6 lg:px-8">
-        <div className="absolute top-0 right-1/4 h-72 w-72 rounded-full bg-teal-500/5 blur-3xl" />
-        <div className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-6 relative z-10">
+      <div className="relative overflow-hidden border-b border-zinc-800 bg-gradient-to-b from-teal-950/30 via-zinc-950 to-zinc-950 px-4 py-10 sm:px-6 lg:px-8">
+        <div className="relative z-10 mx-auto flex max-w-6xl flex-col gap-6 md:flex-row md:items-center md:justify-between">
           <div>
-            <div className="inline-flex items-center gap-2 rounded-full bg-teal-500/10 px-3 py-1 text-xs font-semibold text-teal-300 ring-1 ring-inset ring-teal-500/30 mb-3">
-              <Sparkles className="h-3.5 w-3.5 animate-pulse" />
-              Personalized For You
+            <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-teal-500/10 px-3 py-1 text-xs font-semibold text-teal-300 ring-1 ring-inset ring-teal-500/30">
+              <Sparkles className="h-3.5 w-3.5" />
+              Strong matches only
             </div>
-            <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-zinc-100">
-              AI Job Recommendations
-            </h1>
-            <p className="mt-2 text-zinc-400 max-w-2xl text-sm sm:text-base">
-              Personalized AI matches ranked by how closely each role aligns with your skills, experience, and preferences.
+            <h1 className="text-3xl font-black tracking-tight text-zinc-100 sm:text-4xl">AI Job Recommendations</h1>
+            <p className="mt-2 max-w-2xl text-sm text-zinc-400 sm:text-base">
+              Jobs posted here are ranked by how likely a recruiter is to shortlist you, from your verified and
+              experience-based skill levels. Live jobs are ranked by fit on your skills, resume, education,
+              experience and graduation year, and by how well they suit your location, salary, work-mode and job-type
+              preferences.
             </p>
           </div>
-
           <div className="flex items-center gap-3">
             <button
-              onClick={handleRefresh}
-              disabled={refreshing}
-              className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/90 px-4 py-2.5 text-sm font-medium text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 transition-all shadow-sm"
+              onClick={() => feedQuery.refetch()}
+              disabled={feedQuery.isFetching}
+              className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/90 px-4 py-2.5 text-sm font-medium text-zinc-300 shadow-sm transition-all hover:bg-zinc-800 hover:text-zinc-100"
             >
-              <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin text-teal-400" : ""}`} />
-              Refresh Matches
+              <RefreshCw className={`h-4 w-4 ${feedQuery.isFetching ? "animate-spin text-teal-400" : ""}`} />
+              Refresh
             </button>
             <Link
               href="/profile"
-              className="inline-flex items-center gap-2 rounded-xl bg-teal-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-teal-400 transition-all shadow-lg shadow-teal-500/20"
+              className="inline-flex items-center gap-2 rounded-xl bg-teal-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 shadow-lg shadow-teal-500/20 transition-all hover:bg-teal-400"
             >
               <UserCheck className="h-4 w-4" />
-              Update Skills
+              Update Profile
             </Link>
           </div>
         </div>
 
-        {/* Profile Completeness & Cold Start Callout */}
         {feed && (
-          <div className="max-w-6xl mx-auto mt-8 relative z-10">
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 backdrop-blur-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div className="flex-1 w-full sm:w-auto">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+          <div className="relative z-10 mx-auto mt-8 max-w-6xl">
+            <div className="flex flex-col items-start justify-between gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 backdrop-blur-sm sm:flex-row sm:items-center sm:p-5">
+              <div className="w-full flex-1 sm:w-auto">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                     <TrendingUp className="h-3.5 w-3.5 text-teal-400" />
                     Profile Completeness: {feed.profile_completeness_score}%
                   </span>
-                  <span className="text-xs font-medium text-zinc-400">
-                    {feed.profile_completeness_score >= 80 ? "Optimized" : "Needs Attention"}
-                  </span>
                 </div>
-                <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
                   <div
                     className="h-full bg-gradient-to-r from-teal-500 to-cyan-400 transition-all duration-700"
                     style={{ width: `${feed.profile_completeness_score}%` }}
                   />
                 </div>
-                {feed.recommendation_type === "cold_start" && (
-                  <p className="mt-2 text-xs text-amber-400 flex items-center gap-1.5">
-                    <AlertCircle className="h-3.5 w-3.5 flex-shrink-0" />
-                    Add a few skills to your profile to unlock stronger, more tailored AI matches.
-                  </p>
-                )}
                 {feed.personalization_note && (
-                  <p className="mt-2 text-xs text-teal-300/90 flex items-start gap-1.5">
-                    <Compass className="h-3.5 w-3.5 flex-shrink-0 mt-px" />
+                  <p className="mt-2 flex items-start gap-1.5 text-xs text-zinc-400">
+                    <Compass className="mt-px h-3.5 w-3.5 flex-shrink-0 text-teal-400" />
                     <span>{feed.personalization_note}</span>
                   </p>
                 )}
               </div>
-
               {feed.profile_completeness_score < 80 && (
                 <Link
                   href="/profile"
-                  className="text-xs font-semibold text-teal-400 hover:text-teal-300 flex items-center gap-1 whitespace-nowrap pt-1 sm:pt-0"
+                  className="flex items-center gap-1 whitespace-nowrap pt-1 text-xs font-semibold text-teal-400 hover:text-teal-300 sm:pt-0"
                 >
-                  Improve score <ArrowRight className="h-3.5 w-3.5" />
+                  Improve profile <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               )}
             </div>
@@ -225,355 +174,338 @@ export default function RecommendationsPage() {
         )}
       </div>
 
-      {/* Main Content Area */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+      <div className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 lg:px-8">
         {error && (
-          <div className="mb-6 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-400 flex items-center gap-3">
+          <div className="mb-6 flex items-center gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-400">
             <AlertCircle className="h-5 w-5 flex-shrink-0" />
-            <p>{error}</p>
+            <p>
+              {timedOut
+                ? "Recommendations took too long to load. Please refresh."
+                : error instanceof Error
+                  ? error.message
+                  : "Failed to load recommendations"}
+            </p>
           </div>
         )}
 
-        {/* Filter Controls Bar */}
-        <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
-          <div className="flex items-center gap-2 text-sm text-zinc-400">
-            <SlidersHorizontal className="h-4 w-4 text-teal-400" />
-            <span>Showing <strong className="text-zinc-100">{filteredItems.length}</strong> ranked jobs</span>
+        {feed?.recommendation_type === "cold_start" ? (
+          <EmptyState
+            title="Add your skills to get recommendations"
+            text="Upload a resume or add skills (with your experience in each) on your profile. Matches appear here once there is something to match on."
+          />
+        ) : feed && items.length === 0 ? (
+          <EmptyState
+            title="No strong matches right now"
+            text="Only jobs that clear the strong-match standard are shown. Verifying your key skills, setting your experience per skill and filling in your career goals all sharpen the match."
+          />
+        ) : (
+          feed && (
+            <div className="space-y-10">
+              {native.length > 0 && (
+                <Section
+                  title="Posted on this platform"
+                  subtitle="Ranked by your chance of being shortlisted: the same score the employer sees."
+                  icon={<Building2 className="h-4 w-4 text-teal-400" />}
+                >
+                  {native.map((item, i) => (
+                    <RecCard key={item.job.id} item={item} rank={i + 1} token={token} onOpenLive={setSelectedJob} />
+                  ))}
+                </Section>
+              )}
+              {live.length > 0 && (
+                <Section
+                  title="Live from Adzuna"
+                  subtitle="Ranked by fit on the agreed criteria and how well each job suits your preferences."
+                  icon={<ExternalLink className="h-4 w-4 text-sky-400" />}
+                >
+                  {live.map((item, i) => (
+                    <RecCard key={item.job.id} item={item} rank={i + 1} token={token} onOpenLive={setSelectedJob} />
+                  ))}
+                </Section>
+              )}
+            </div>
+          )
+        )}
+
+        <JobDetailModal job={selectedJob} open={!!selectedJob} onClose={() => setSelectedJob(null)} />
+      </div>
+    </div>
+  );
+}
+
+function Section({
+  title,
+  subtitle,
+  icon,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  icon: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section>
+      <div className="mb-4 border-b border-zinc-800/80 pb-3">
+        <h2 className="flex items-center gap-2 text-lg font-bold text-zinc-100">
+          {icon}
+          {title}
+        </h2>
+        <p className="mt-0.5 text-xs text-zinc-500">{subtitle}</p>
+      </div>
+      <div className="space-y-4">{children}</div>
+    </section>
+  );
+}
+
+function EmptyState({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-12 text-center">
+      <Compass className="mx-auto mb-3 h-12 w-12 text-zinc-600" />
+      <h3 className="text-lg font-semibold text-zinc-200">{title}</h3>
+      <p className="mx-auto mt-1 max-w-md text-sm text-zinc-400">{text}</p>
+      <Link
+        href="/profile"
+        className="mt-4 inline-flex rounded-lg bg-zinc-800 px-4 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-700"
+      >
+        Go to profile
+      </Link>
+    </div>
+  );
+}
+
+function RecCard({
+  item,
+  rank,
+  token,
+  onOpenLive,
+}: {
+  item: RecommendationItem;
+  rank: number;
+  token: string | null;
+  onOpenLive: (job: JobDetail) => void;
+}) {
+  const live = isLive(item);
+  const [open, setOpen] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  const recordClick = () => {
+    if (item.recommendation_id && token) {
+      recordRecommendationEvent({ recommendation_id: item.recommendation_id, event_type: "clicked", rank }, token).catch(
+        () => {},
+      );
+    }
+  };
+  const sendFeedback = async (reason: FeedbackReason) => {
+    if (!token) return;
+    setSending(true);
+    try {
+      const resp = await submitFeedback(
+        { job_id: item.job.id, reason, recommendation_id: item.recommendation_id ?? undefined },
+        token,
+      );
+      setNote(resp.personalization_note || "Thanks, your feedback is saved.");
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : "Could not save feedback");
+    } finally {
+      setSending(false);
+      setMenu(false);
+    }
+  };
+
+  const headline = live
+    ? (() => {
+        const r = item.ranking as ExternalRanking | null | undefined;
+        return r?.p_fit != null ? `${Math.round(100 * r.p_fit)}% fit` : `${Math.round(item.match_score)}% match`;
+      })()
+    : `${Math.round(item.match_score)}% shortlist chance`;
+
+  return (
+    <div className="group relative rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-6 shadow-md transition-all duration-200 hover:border-teal-500/30 hover:bg-zinc-900/80">
+      <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-start">
+        <div className="min-w-0 flex-1">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-400"
+              title="Clears the strong-match standard of the ranking model"
+            >
+              <Zap className="h-3.5 w-3.5 fill-current" />
+              {headline}
+            </span>
+            <span className="rounded-full bg-zinc-800/80 px-2.5 py-0.5 text-xs font-medium text-zinc-400">#{rank}</span>
+            {live && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-300">
+                <ExternalLink className="h-3 w-3" />
+                Live · Adzuna
+              </span>
+            )}
+            {item.job.is_remote && (
+              <span className="rounded-full border border-teal-500/20 bg-teal-500/10 px-2.5 py-0.5 text-xs font-medium text-teal-400">
+                Remote
+              </span>
+            )}
+            {item.job.project_relevance && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-0.5 text-xs font-semibold text-violet-300"
+                title="Matches skills demonstrated in one of your projects"
+              >
+                <Wrench className="h-3 w-3" />
+                {item.job.project_relevance}
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-zinc-400 font-medium">Filter by Fit:</span>
-            <div className="inline-flex rounded-lg bg-zinc-900 p-1 border border-zinc-800 text-xs">
-              {(
-                [
-                  ["all", "All Jobs"],
-                  ["strong", "Strong & Top"],
-                  ["top", "Top Matches"],
-                ] as const
-              ).map(([value, text]) => (
-                <button
-                  key={value}
-                  onClick={() => setMinTier(value)}
-                  className={`px-3 py-1 rounded-md transition-colors ${
-                    minTier === value
-                      ? "bg-zinc-800 text-zinc-100 font-semibold"
-                      : "text-zinc-400 hover:text-zinc-100"
-                  }`}
-                >
-                  {text}
-                </button>
-              ))}
-            </div>
+          {live ? (
+            <button
+              type="button"
+              onClick={() => onOpenLive(item.job)}
+              className="inline-block text-left text-xl font-bold text-zinc-100 transition-colors group-hover:text-teal-400"
+            >
+              {item.job.title}
+            </button>
+          ) : (
+            <Link
+              href={`/jobs/${item.job.id}`}
+              onClick={recordClick}
+              className="inline-block text-xl font-bold text-zinc-100 transition-colors group-hover:text-teal-400"
+            >
+              {item.job.title}
+            </Link>
+          )}
+
+          <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-400 sm:text-sm">
+            <span className="font-semibold text-zinc-300">{item.job.company.name}</span>
+            <span className="flex items-center gap-1">
+              <MapPin className="h-3.5 w-3.5 text-zinc-500" />
+              {item.job.location}
+            </span>
+            <span className="flex items-center gap-1">
+              <GraduationCap className="h-3.5 w-3.5 text-zinc-500" />
+              {item.job.experience_level.toUpperCase()}
+            </span>
+            {(item.job.salary_min || item.job.salary_max) && (
+              <span className="font-medium text-zinc-300">
+                {formatSalary(item.job.salary_min, item.job.salary_max, item.job.salary_currency, item.job.location)}
+              </span>
+            )}
           </div>
+
+          {item.explanation?.summary && <p className="mt-3 text-xs text-zinc-400 sm:text-sm">{item.explanation.summary}</p>}
+
+          {item.job.skill_gap && (
+            <div className="mt-4">
+              <SkillGapChips gap={item.job.skill_gap} />
+            </div>
+          )}
+
+          {item.ranking && (
+            <div className="mt-4 rounded-xl border border-zinc-800/80 bg-zinc-950/60">
+              <button
+                type="button"
+                onClick={() => setOpen((v) => !v)}
+                aria-expanded={open}
+                className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-200"
+              >
+                Why this match
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
+              </button>
+              {open && (
+                <div className="border-t border-zinc-800/80 p-3">
+                  {live ? (
+                    <ExternalFitBreakdown r={item.ranking as ExternalRanking} />
+                  ) : (
+                    <SuitabilityBreakdown s={item.ranking as NativeSuitability} />
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Recommendation Cards Feed */}
-        {filteredItems.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-12 text-center">
-            <Compass className="h-12 w-12 text-zinc-600 mx-auto mb-3" />
-            <h3 className="text-lg font-semibold text-zinc-200">No jobs in this match tier</h3>
-            <p className="mt-1 text-sm text-zinc-400 max-w-md mx-auto">
-              Try switching filter to &quot;All Jobs&quot; or add more skills to your profile to expand matching criteria.
-            </p>
-            <button
-              onClick={() => setMinTier("all")}
-              className="mt-4 rounded-lg bg-zinc-800 px-4 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-700"
-            >
-              Show All Jobs
-            </button>
+        <div className="flex min-w-[180px] items-center justify-between gap-4 border-t border-zinc-800/80 pt-4 lg:flex-col lg:items-end lg:justify-center lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+          <div className="space-y-1 text-left lg:text-right">
+            <div className="text-xs text-zinc-400">
+              Required skills held: <strong className="text-zinc-200">{Math.round(item.skill_match_score)}%</strong>
+            </div>
+            {item.content_similarity_score != null && (
+              <div className="text-xs text-zinc-400">
+                Resume–job fit: <strong className="text-zinc-200">{Math.round(item.content_similarity_score)}%</strong>
+              </div>
+            )}
           </div>
-        ) : (
-          <div className="space-y-4">
-            {filteredItems.map((item, index) => {
-              const tier = MATCH_TIER_META[matchTierOf(item)];
-              // Live listing (fetched from Adzuna, no DB row): external link
-              // only — gap / roadmap / feedback are keyed to platform jobs.
-              const live =
-                item.job.source === "adzuna" || item.job.id.startsWith("adzuna-");
-              return (
-                <div
-                  key={item.job.id}
-                  className={`group relative rounded-2xl border bg-zinc-900/50 p-6 transition-all duration-200 ${tier.ring} hover:bg-zinc-900/80 shadow-md`}
+
+          {!live && (
+            <div className="flex gap-2 lg:flex-col">
+              <Link
+                href={`/gap/${item.job.id}`}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs font-semibold text-zinc-300 transition-colors hover:border-teal-500/50 hover:text-teal-300"
+              >
+                <Target className="h-3.5 w-3.5" />
+                Skill Gap
+              </Link>
+              <Link
+                href={`/roadmap?jobId=${item.job.id}`}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs font-semibold text-zinc-300 transition-colors hover:border-teal-500/50 hover:text-teal-300"
+              >
+                <Route className="h-3.5 w-3.5" />
+                Roadmap
+              </Link>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMenu((v) => !v)}
+                  disabled={sending}
+                  aria-expanded={menu}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs font-semibold text-zinc-300 transition-colors hover:border-teal-500/50 hover:text-teal-300 disabled:opacity-50"
                 >
-                  <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
-                    {/* Left Column: Job Info */}
-                    <div className="flex-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 mb-2">
-                        {/* Match Score Badge */}
-                        <div
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${tier.badge}`}
-                          title={tier.hint}
-                        >
-                          <Zap className="h-3.5 w-3.5 fill-current" />
-                          <span>{tier.label}</span>
-                        </div>
-
-                        {/* Rank Badge */}
-                        <span className="rounded-full bg-zinc-800/80 px-2.5 py-0.5 text-xs font-medium text-zinc-400">
-                          #{index + 1} Best Match
-                        </span>
-
-                        {/* Live external listing (Adzuna) */}
-                        {live && (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-300 border border-sky-500/30"
-                            title="Fetched live from Adzuna — opens the original posting"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            Live · Adzuna
-                          </span>
-                        )}
-
-                        {item.job.is_remote && (
-                          <span className="rounded-full bg-teal-500/10 px-2.5 py-0.5 text-xs font-medium text-teal-400 border border-teal-500/20">
-                            Remote
-                          </span>
-                        )}
-
-                        {item.job.project_relevance && (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-0.5 text-xs font-semibold text-violet-300"
-                            title="Matches skills demonstrated in one of your projects"
-                          >
-                            <Wrench className="h-3 w-3" />
-                            {item.job.project_relevance}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Title */}
-                      {live ? (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedJob(item.job)}
-                          title="View job details"
-                          className="text-left text-xl font-bold text-zinc-100 group-hover:text-teal-400 transition-colors inline-block"
-                        >
-                          {item.job.title}
-                        </button>
-                      ) : (
-                        <Link
-                          href={`/jobs/${item.job.id}`}
-                          onClick={() => {
-                            if (item.recommendation_id && token) {
-                              recordRecommendationEvent(
-                                { recommendation_id: item.recommendation_id, event_type: "clicked", rank: index + 1 },
-                                token,
-                              ).catch(() => {});
-                            }
-                          }}
-                          className="text-xl font-bold text-zinc-100 group-hover:text-teal-400 transition-colors inline-block"
-                        >
-                          {item.job.title}
-                        </Link>
-                      )}
-
-                      {/* Company & Meta */}
-                      <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-zinc-400">
-                        <span className="font-semibold text-zinc-300">
-                          {item.job.company.name}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <MapPin className="h-3.5 w-3.5 text-zinc-500" />
-                          {item.job.location}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <GraduationCap className="h-3.5 w-3.5 text-zinc-500" />
-                          {item.job.experience_level.toUpperCase()}
-                        </span>
-                        {(item.job.salary_min || item.job.salary_max) && (
-                          <span className="flex items-center gap-1 text-zinc-300 font-medium">
-                            {formatSalary(item.job.salary_min, item.job.salary_max, item.job.salary_currency, item.job.location)}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Description Snippet */}
-                      <p className="mt-3 text-xs sm:text-sm text-zinc-400 line-clamp-2">
-                        {item.job.requirements || item.job.description}
-                      </p>
-
-                      {/* Match Explanation Reasons */}
-                      {item.match_reasons && item.match_reasons.length > 0 && (
-                        <div className="mt-4 rounded-xl bg-zinc-950/60 border border-zinc-800/80 p-3 text-xs space-y-1.5">
-                          <span className="font-semibold text-zinc-400 uppercase tracking-wider text-[10px] block mb-1">
-                            Why You Match:
-                          </span>
-                          {item.match_reasons.map((reason, rIdx) => (
-                            <div key={rIdx} className="flex items-center gap-2 text-zinc-300">
-                              <CheckCircle2 className="h-3.5 w-3.5 text-teal-400 flex-shrink-0" />
-                              <span>{reason}</span>
-                            </div>
-                          ))}
-                          {item.explanation?.delta_note && (
-                            <div className="flex items-center gap-2 text-amber-300 pt-1 border-t border-zinc-800/80 mt-1">
-                              <TrendingUp className="h-3.5 w-3.5 flex-shrink-0" />
-                              <span>{item.explanation.delta_note}</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Skill Breakdown: have / learning / transferable / missing */}
-                      {item.job.skill_gap ? (
-                        <div className="mt-4">
-                          <SkillGapChips gap={item.job.skill_gap} />
-                        </div>
-                      ) : (
-                      <div className="mt-4 space-y-2">
-                        {item.matched_skills.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-medium text-emerald-400 flex items-center gap-1 mr-1">
-                              <CheckCircle2 className="h-3.5 w-3.5" /> Matched Skills:
-                            </span>
-                            {item.matched_skills.map((skill) => (
-                              <span
-                                key={skill}
-                                className="rounded-md bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-xs font-medium text-emerald-300"
-                              >
-                                {skill}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        {item.missing_skills.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-medium text-amber-400 flex items-center gap-1 mr-1">
-                              <AlertCircle className="h-3.5 w-3.5" /> Missing Prerequisites:
-                            </span>
-                            {item.missing_skills.map((skill) => (
-                              <span
-                                key={skill}
-                                className="rounded-md bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-300"
-                              >
-                                {skill}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      )}
-                    </div>
-
-                    {/* Right Column: Score Breakdown & Action CTA */}
-                    <div className="flex lg:flex-col items-center lg:items-end justify-between lg:justify-center border-t lg:border-t-0 lg:border-l border-zinc-800/80 pt-4 lg:pt-0 lg:pl-6 gap-4 min-w-[180px]">
-                      {/* Score Metrics pill */}
-                      <div className="text-left lg:text-right space-y-1">
-                        <div className="text-xs text-zinc-400">
-                          Skill Match: <strong className="text-zinc-200">{item.skill_match_score}%</strong>
-                        </div>
-                        <div className="text-xs text-zinc-400">
-                          Text Similarity: <strong className="text-zinc-200">{item.content_similarity_score}%</strong>
-                        </div>
-                      </div>
-
-                      {!live && (
-                        <div className="flex lg:flex-col gap-2">
-                          <Link
-                            href={`/gap/${item.job.id}`}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs font-semibold text-zinc-300 hover:border-teal-500/50 hover:text-teal-300 transition-colors"
-                          >
-                            <Target className="h-3.5 w-3.5" />
-                            Skill Gap
-                          </Link>
-                          <Link
-                            href={`/roadmap?jobId=${item.job.id}`}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs font-semibold text-zinc-300 hover:border-teal-500/50 hover:text-teal-300 transition-colors"
-                          >
-                            <Route className="h-3.5 w-3.5" />
-                            Roadmap
-                          </Link>
-
-                          {/* Phase 4 §16: feedback → M4 weight + affinity update */}
-                          <div className="relative">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setFeedbackMenu(
-                                  feedbackMenu === item.job.id ? null : item.job.id,
-                                )
-                              }
-                              disabled={sendingFeedbackId === item.job.id}
-                              aria-expanded={feedbackMenu === item.job.id}
-                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs font-semibold text-zinc-300 hover:border-teal-500/50 hover:text-teal-300 transition-colors disabled:opacity-50"
-                            >
-                              <ThumbsDown className="h-3.5 w-3.5" />
-                              {sendingFeedbackId === item.job.id
-                                ? "Saving…"
-                                : feedbackMenu === item.job.id
-                                  ? "Close"
-                                  : "Feedback"}
-                            </button>
-                            {feedbackMenu === item.job.id && (
-                              <div className="absolute right-0 bottom-full z-30 mb-1 w-48 rounded-xl border border-zinc-700 bg-zinc-900 p-1 shadow-2xl shadow-black/50">
-                                <p className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                                  Help us improve your matches
-                                </p>
-                                {FEEDBACK_REASONS.map((reason) => (
-                                  <button
-                                    key={reason.value}
-                                    type="button"
-                                    onClick={() =>
-                                      handleFeedback(item.job.id, reason.value, item.recommendation_id)
-                                    }
-                                    className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 transition-colors"
-                                  >
-                                    {reason.label}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-
-                      {feedbackNotes[item.job.id] && (
-                        <p className="max-w-[200px] text-[11px] leading-snug text-teal-400 lg:text-right">
-                          {feedbackNotes[item.job.id]}
-                        </p>
-                      )}
-
-                      {live ? (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedJob(item.job)}
-                          title="View job details"
-                          className="inline-flex items-center gap-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-zinc-950 font-semibold px-4 py-2.5 text-sm transition-all shadow-md shadow-teal-500/20"
-                        >
-                          View Details
-                          <ChevronRight className="h-4 w-4" />
-                        </button>
-                      ) : (
-                        <Link
-                          href={`/jobs/${item.job.id}`}
-                          onClick={() => {
-                            if (item.recommendation_id && token) {
-                              recordRecommendationEvent(
-                                { recommendation_id: item.recommendation_id, event_type: "clicked", rank: index + 1 },
-                                token,
-                              ).catch(() => {});
-                            }
-                          }}
-                          className="inline-flex items-center gap-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-zinc-950 font-semibold px-4 py-2.5 text-sm transition-all shadow-md shadow-teal-500/20"
-                        >
-                          View & Apply
-                          <ChevronRight className="h-4 w-4" />
-                        </Link>
-                      )}
-                    </div>
+                  <ThumbsDown className="h-3.5 w-3.5" />
+                  {sending ? "Saving…" : menu ? "Close" : "Feedback"}
+                </button>
+                {menu && (
+                  <div className="absolute bottom-full right-0 z-30 mb-1 w-48 rounded-xl border border-zinc-700 bg-zinc-900 p-1 shadow-2xl shadow-black/50">
+                    <p className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                      Tell us about this match
+                    </p>
+                    {FEEDBACK_REASONS.map((reason) => (
+                      <button
+                        key={reason.value}
+                        type="button"
+                        onClick={() => sendFeedback(reason.value)}
+                        className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                      >
+                        {reason.label}
+                      </button>
+                    ))}
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+                )}
+              </div>
+            </div>
+          )}
 
-        <JobDetailModal
-          job={selectedJob}
-          open={!!selectedJob}
-          onClose={() => setSelectedJob(null)}
-        />
+          {note && <p className="max-w-[200px] text-[11px] leading-snug text-teal-400 lg:text-right">{note}</p>}
+
+          {live ? (
+            <button
+              type="button"
+              onClick={() => onOpenLive(item.job)}
+              className="inline-flex items-center gap-2 rounded-xl bg-teal-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 shadow-md shadow-teal-500/20 transition-all hover:bg-teal-400"
+            >
+              View Details
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          ) : (
+            <Link
+              href={`/jobs/${item.job.id}`}
+              onClick={recordClick}
+              className="inline-flex items-center gap-2 rounded-xl bg-teal-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 shadow-md shadow-teal-500/20 transition-all hover:bg-teal-400"
+            >
+              View & Apply
+              <ChevronRight className="h-4 w-4" />
+            </Link>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -294,8 +294,10 @@ export default function JobDetailModal({ job, open, onClose }: Props) {
                           <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${sk.is_required ? "bg-rose-500/10 text-rose-400 border border-rose-500/20" : "bg-zinc-800 text-zinc-400"}`}>
                             {sk.is_required ? "Must-have" : "Nice-to-have"}
                           </span>
-                          {typeof sk.importance_weight === "number" && (
-                            <span className="font-mono text-zinc-400">{sk.importance_weight}x</span>
+                          {sk.required_proficiency && (
+                            <span className="capitalize text-zinc-400" title="Level the employer requires">
+                              {sk.required_proficiency}
+                            </span>
                           )}
                         </div>
                       </div>

@@ -1,8 +1,9 @@
 /**
  * Currency-aware salary formatting.
  *
- * Uses provided currency when available. If missing/ambiguous, infers from
- * location (e.g. Indian locations -> INR/₹). Shows appropriate symbols per currency.
+ * The backend sets the currency from where the job is (native postings: the
+ * employer's choice; Adzuna: the country searched), so an explicit currency
+ * is always trusted. Only a missing one is inferred from the location.
  */
 
 const SYMBOLS: Record<string, string> = {
@@ -16,6 +17,11 @@ const SYMBOLS: Record<string, string> = {
   AED: "AED ",
   SGD: "S$",
   CHF: "CHF ",
+  NZD: "NZ$",
+  ZAR: "R",
+  BRL: "R$",
+  MXN: "MX$",
+  PLN: "zł ",
 };
 
 const INDIA_HINTS = [
@@ -52,14 +58,9 @@ const INDIA_HINTS = [
 
 function inferCurrency(currency?: string | null, location?: string | null): string {
   const cur = (currency || "").trim().toUpperCase();
+  if (cur) return cur; // explicit currency always wins
   const loc = (location || "").toLowerCase();
-  const isIndia = INDIA_HINTS.some((h) => loc.includes(h));
-
-  if (cur === "INR") return "INR";
-  if (cur && cur !== "USD") return cur; // trust explicit non-USD currency
-  if (isIndia) return "INR"; // Indian location/company context -> rupees
-  if (cur === "USD") return "USD";
-  return "USD";
+  return INDIA_HINTS.some((h) => loc.includes(h)) ? "INR" : "USD";
 }
 
 /** Compact number: 1500000 -> "1.5", 300000 -> "3" (trailing .0 dropped). */

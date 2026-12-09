@@ -1,14 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { discoverCareers } from "@/lib/api";
 import { DiscoverResponse, FamilySuggestion } from "@/lib/types";
 import {
   AlertCircle,
-  ArrowRight,
   GitBranch,
   Loader2,
   Map,
@@ -227,21 +225,6 @@ export default function CareersPage() {
           </div>
         </section>
 
-        {/* Cross-links */}
-        <div className="rounded-2xl border border-teal-500/25 bg-gradient-to-r from-teal-950/40 to-zinc-900/60 p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div>
-            <h3 className="text-sm font-bold text-zinc-100">See what a switch would cost</h3>
-            <p className="mt-1 text-xs text-zinc-400 max-w-lg">
-              Use the What-If simulator to see how adding skills or changing salary, location, or work mode affects your job matches.
-            </p>
-          </div>
-          <Link
-            href="/simulator"
-            className="inline-flex items-center gap-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-zinc-950 font-semibold px-5 py-2.5 text-sm transition-all shadow-md shadow-teal-500/20"
-          >
-            Open simulator <ArrowRight className="h-4 w-4" />
-          </Link>
-        </div>
       </div>
     </div>
   );

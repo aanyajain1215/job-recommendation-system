@@ -13,9 +13,11 @@ import {
   ExperienceLevel,
   JobDetail,
   JobUpdatePayload,
+  ProficiencyLevel,
   WhatIfRequest,
   WhatIfResult,
 } from "@/lib/types";
+import { RequiredLevelSelect } from "@/components/required-level-select";
 import { EmployerLoading, useEmployerAuth } from "@/lib/use-employer-auth";
 import { PostingTabs } from "@/components/posting-tabs";
 import {
@@ -68,6 +70,7 @@ export default function WhatIfPage() {
 
   // relaxation state
   const [drops, setDrops] = useState<Set<string>>(new Set());
+  const [levels, setLevels] = useState<Record<string, ProficiencyLevel>>({});
   const [expLevel, setExpLevel] = useState<ExperienceLevel | "keep">("keep");
   const [remote, setRemote] = useState<RemoteChoice>("keep");
   const [salMin, setSalMin] = useState("");
@@ -81,13 +84,14 @@ export default function WhatIfPage() {
       const d = dropsOverride ?? drops;
       return {
         drop_required_skills: [...d],
+        required_levels: levels,
         experience_level: expLevel === "keep" ? null : expLevel,
         is_remote: remote === "keep" ? null : remote === "remote",
         salary_min: salMin === "" ? null : Number(salMin),
         salary_max: salMax === "" ? null : Number(salMax),
       };
     },
-    [drops, expLevel, remote, salMin, salMax],
+    [drops, levels, expLevel, remote, salMin, salMax],
   );
 
   const runSimulation = useCallback(
@@ -134,6 +138,7 @@ export default function WhatIfPage() {
 
   const changed =
     drops.size > 0 ||
+    Object.keys(levels).length > 0 ||
     expLevel !== "keep" ||
     remote !== "keep" ||
     salMin !== "" ||
@@ -166,12 +171,14 @@ export default function WhatIfPage() {
 
   const resetAll = () => {
     setDrops(new Set());
+    setLevels({});
     setExpLevel("keep");
     setRemote("keep");
     setSalMin("");
     setSalMax("");
     void runSimulation({
       drop_required_skills: [],
+      required_levels: {},
       experience_level: null,
       is_remote: null,
       salary_min: null,
@@ -182,11 +189,12 @@ export default function WhatIfPage() {
   const applyChanges = async () => {
     if (!job || !token) return;
     const payload: JobUpdatePayload = {};
-    if (drops.size > 0) {
+    if (drops.size > 0 || Object.keys(levels).length > 0) {
       payload.skills = job.skills.map((s) => ({
         skill_name: s.skill_name,
         is_required: s.is_required && !drops.has(s.skill_name),
         importance_weight: s.importance_weight,
+        required_proficiency: levels[s.skill_name] ?? s.required_proficiency ?? null,
       }));
     }
     if (expLevel !== "keep") payload.experience_level = expLevel;
@@ -201,6 +209,7 @@ export default function WhatIfPage() {
       const fresh = await getJobDetail(jobId);
       setJob(fresh);
       setDrops(new Set());
+      setLevels({});
       setExpLevel("keep");
       setRemote("keep");
       setSalMin("");
@@ -334,6 +343,30 @@ export default function WhatIfPage() {
                     );
                   })}
                 </div>
+                {(job?.skills ?? []).length > 0 && (
+                  <div className="mt-3 space-y-1.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                      Level needed
+                    </div>
+                    {(job?.skills ?? []).map((s) => (
+                      <div key={s.skill_name} className="flex items-center justify-between gap-3">
+                        <span className="text-xs text-zinc-300">{s.skill_name}</span>
+                        <RequiredLevelSelect
+                          skill={s.skill_name}
+                          value={levels[s.skill_name] ?? s.required_proficiency ?? null}
+                          onChange={(level) =>
+                            setLevels((prev) => {
+                              const next = { ...prev };
+                              if (level === null || level === (s.required_proficiency ?? null)) delete next[s.skill_name];
+                              else next[s.skill_name] = level;
+                              return next;
+                            })
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {niceToHave.length > 0 && (
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                     <span className="text-[10px] uppercase tracking-wider text-zinc-600">
@@ -486,7 +519,7 @@ export default function WhatIfPage() {
                 <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-5">
                   <div className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-zinc-400">
                     <Target className="h-4 w-4 text-teal-400" />
-                    Avg fit — your applicants
+                    Avg shortlist chance — your applicants
                   </div>
                   {result && result.applicants_scored > 0 ? (
                     <>
@@ -506,8 +539,8 @@ export default function WhatIfPage() {
                       </div>
                       <div className="mt-1.5 text-[11px] text-zinc-500">
                         across {result.applicants_scored} scored applicant
-                        {result.applicants_scored === 1 ? "" : "s"} — same eight-component
-                        engine, assistive only
+                        {result.applicants_scored === 1 ? "" : "s"}: the recruiter model behind
+                        the talent ranking, assistive only
                       </div>
                     </>
                   ) : (

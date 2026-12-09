@@ -4,13 +4,13 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { getJobDetail, getSkills, updateJob } from "@/lib/api";
+import { getJobDetail, updateJob } from "@/lib/api";
+import { RequiredLevelSelect, useSkillSuggestions } from "@/components/required-level-select";
 import {
   EmploymentType,
   ExperienceLevel,
   JobDetail,
   JobSkillInput,
-  Skill,
 } from "@/lib/types";
 import { EmployerLoading, useEmployerAuth } from "@/lib/use-employer-auth";
 import { ArrowLeft, Plus, Sparkles, Trash2 } from "lucide-react";
@@ -52,7 +52,6 @@ export default function EditPostingPage() {
 
   // skill picker
   const [skillSearch, setSkillSearch] = useState("");
-  const [suggestions, setSuggestions] = useState<Skill[]>([]);
 
   const load = useCallback(async () => {
     if (!jobId) return;
@@ -75,6 +74,7 @@ export default function EditPostingPage() {
           skill_name: s.skill_name,
           is_required: s.is_required,
           importance_weight: s.importance_weight,
+          required_proficiency: s.required_proficiency ?? null,
         })),
       );
     } catch (err) {
@@ -88,13 +88,7 @@ export default function EditPostingPage() {
     if (ready) load();
   }, [ready, load]);
 
-  useEffect(() => {
-    if (skillSearch.trim().length > 1) {
-      getSkills(skillSearch.trim()).then(setSuggestions).catch(() => setSuggestions([]));
-    } else {
-      setSuggestions([]);
-    }
-  }, [skillSearch]);
+  const suggestions = useSkillSuggestions(skillSearch);
 
   const addSkill = (name: string, required: boolean) => {
     const trimmed = name.trim();
@@ -103,9 +97,8 @@ export default function EditPostingPage() {
       toast.info("That skill is already listed.");
       return;
     }
-    setSkills([...skills, { skill_name: trimmed, is_required: required, importance_weight: 1.0 }]);
+    setSkills([...skills, { skill_name: trimmed, is_required: required, required_proficiency: null }]);
     setSkillSearch("");
-    setSuggestions([]);
   };
 
   const toggleRequired = (index: number) => {
@@ -401,6 +394,15 @@ export default function EditPostingPage() {
                     </span>
                     <span className="text-sm text-zinc-200">{s.skill_name}</span>
                   </button>
+                  <div className="ml-auto mr-3">
+                    <RequiredLevelSelect
+                      skill={s.skill_name}
+                      value={s.required_proficiency}
+                      onChange={(level) =>
+                        setSkills((prev) => prev.map((x, j) => (j === i ? { ...x, required_proficiency: level } : x)))
+                      }
+                    />
+                  </div>
                   <button
                     type="button"
                     onClick={() => removeSkill(i)}
@@ -414,7 +416,8 @@ export default function EditPostingPage() {
           )}
           <p className="mt-2 flex items-center gap-1.5 text-xs text-zinc-500">
             <Sparkles className="h-3.5 w-3.5 text-teal-500" />
-            Click a skill label to toggle required vs nice-to-have.
+            Click a skill label to toggle required vs nice-to-have. Candidates are compared on each skill&apos;s
+            level: their verified level, or the level their experience implies.
           </p>
         </div>
 

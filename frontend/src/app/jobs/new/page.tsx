@@ -1,14 +1,14 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { RequiredLevelSelect, useSkillSuggestions } from "@/components/required-level-select";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { createJob, getSkills } from "@/lib/api";
+import { createJob } from "@/lib/api";
 import {
   EmploymentType,
   ExperienceLevel,
   JobSkillInput,
-  Skill,
 } from "@/lib/types";
 import {
   ArrowLeft,
@@ -42,7 +42,7 @@ export default function NewJobPage() {
   // Skills
   const [skills, setSkills] = useState<JobSkillInput[]>([]);
   const [skillSearch, setSkillSearch] = useState("");
-  const [suggestedSkills, setSuggestedSkills] = useState<Skill[]>([]);
+  const suggestedSkills = useSkillSuggestions(skillSearch);
 
   useEffect(() => {
     if (!isAuthLoading && (!user || (user.role !== "employer" && user.role !== "admin"))) {
@@ -50,29 +50,16 @@ export default function NewJobPage() {
     }
   }, [user, isAuthLoading, router]);
 
-  useEffect(() => {
-    if (skillSearch.trim().length > 1) {
-      getSkills(skillSearch.trim()).then((items) => setSuggestedSkills(items));
-    } else {
-      setSuggestedSkills([]);
-    }
-  }, [skillSearch]);
-
   const handleAddSkill = (skillName: string) => {
     const trimmed = skillName.trim();
     if (!trimmed) return;
     if (skills.some((s) => s.skill_name.toLowerCase() === trimmed.toLowerCase())) {
       setSkillSearch("");
-      setSuggestedSkills([]);
       return;
     }
 
-    setSkills([
-      ...skills,
-      { skill_name: trimmed, is_required: true, importance_weight: 1.0 },
-    ]);
+    setSkills([...skills, { skill_name: trimmed, is_required: true, required_proficiency: null }]);
     setSkillSearch("");
-    setSuggestedSkills([]);
   };
 
   const handleRemoveSkill = (index: number) => {
@@ -372,23 +359,13 @@ export default function NewJobPage() {
                     <span>Must-have</span>
                   </label>
 
-                  <div className="flex items-center gap-2 text-zinc-400">
-                    <span>Weight:</span>
-                    <input
-                      type="range"
-                      min="0.5"
-                      max="3.0"
-                      step="0.1"
-                      value={sk.importance_weight}
-                      onChange={(e) => {
-                        const copy = [...skills];
-                        copy[idx].importance_weight = Number(e.target.value);
-                        setSkills(copy);
-                      }}
-                      className="w-24 accent-indigo-500 cursor-pointer"
-                    />
-                    <span className="font-mono text-zinc-200">{sk.importance_weight}x</span>
-                  </div>
+                  <RequiredLevelSelect
+                    skill={sk.skill_name}
+                    value={sk.required_proficiency}
+                    onChange={(level) =>
+                      setSkills(skills.map((s, i) => (i === idx ? { ...s, required_proficiency: level } : s)))
+                    }
+                  />
 
                   <button
                     type="button"

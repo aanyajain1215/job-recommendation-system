@@ -8,6 +8,7 @@ import { PostingTalent } from "@/lib/types";
 import { EmployerLoading, useEmployerAuth } from "@/lib/use-employer-auth";
 import { PostingTabs } from "@/components/posting-tabs";
 import { StagePill, fitBand } from "@/components/stage-pill";
+import { ProvenanceNote, SuitabilityBreakdown } from "@/components/match-breakdown";
 import {
   ArrowLeft,
   FileText,
@@ -19,40 +20,6 @@ import {
   UserSearch,
   Users,
 } from "lucide-react";
-
-/** Stable display order for the eight scoring components. */
-const COMPONENT_ORDER = [
-  "skill",
-  "semantic",
-  "experience",
-  "interest",
-  "project",
-  "location",
-  "salary",
-  "education",
-];
-
-const COMPONENT_LABELS: Record<string, string> = {
-  skill: "Skills",
-  semantic: "Semantic fit",
-  experience: "Experience",
-  interest: "Career interest",
-  project: "Projects",
-  location: "Location",
-  salary: "Salary",
-  education: "Education",
-};
-
-const COMPONENT_BAR: Record<string, string> = {
-  skill: "bg-teal-400",
-  semantic: "bg-sky-400",
-  experience: "bg-amber-400",
-  interest: "bg-indigo-400",
-  project: "bg-cyan-400",
-  location: "bg-zinc-400",
-  salary: "bg-emerald-400",
-  education: "bg-purple-400",
-};
 
 function initialsOf(name: string) {
   return name
@@ -133,14 +100,17 @@ export default function TalentPage() {
               <div className="max-w-3xl">
                 <div className="flex items-center gap-2 text-sm font-semibold text-zinc-200">
                   <Sparkles className="h-4 w-4 text-teal-400" />
-                  The candidate&apos;s own matching engine, run in reverse
+                  Ranked by chance of being shortlisted
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
-                  Each applicant is scored against this posting with the same eight components they
-                  see on their side — skills, semantic fit, experience, projects, location, salary
-                  and career interest. Scores are assistive ranking only; nothing here rejects
-                  anyone automatically.
+                  For each skill you require, an applicant&apos;s MCQ-verified level (or, when not
+                  verified, the level their experience implies) is compared with the level you set,
+                  together with their career stage for this role. The candidate sees the same score
+                  for this job. Scores are assistive only; nothing here rejects anyone automatically.
                 </p>
+                <div className="mt-1.5">
+                  <ProvenanceNote provenance={talent?.candidates[0]?.suitability?.provenance} />
+                </div>
               </div>
               <div className="flex items-center gap-1.5 rounded-lg bg-zinc-950/70 px-3 py-2 text-[11px] font-medium text-zinc-400 ring-1 ring-inset ring-zinc-800">
                 <Lock className="h-3.5 w-3.5 text-zinc-500" />
@@ -156,7 +126,7 @@ export default function TalentPage() {
               </span>
               <span className="text-zinc-700">·</span>
               <label className="flex items-center gap-2">
-                Minimum fit score
+                Minimum shortlist chance
                 <input
                   type="range"
                   min={0}
@@ -178,12 +148,12 @@ export default function TalentPage() {
               <p className="mt-3 text-sm font-medium text-zinc-300">
                 {(talent?.candidates.length ?? 0) === 0
                   ? "No applicants to rank yet"
-                  : "No candidates at or above that fit score"}
+                  : "No candidates at or above that shortlist chance"}
               </p>
               <p className="mt-1 text-xs text-zinc-500">
                 {(talent?.candidates.length ?? 0) === 0
                   ? "Once people apply, they'll appear here ranked by fit with a full score breakdown."
-                  : "Lower the minimum fit score to see more of the pool."}
+                  : "Lower the minimum to see more of your applicants."}
               </p>
             </div>
           ) : (
@@ -240,58 +210,6 @@ export default function TalentPage() {
                           )}
                         </div>
 
-                        {/* skills */}
-                        <div className="mt-3 space-y-1.5">
-                          {c.matched_skills.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-600">
-                                Matched
-                              </span>
-                              {c.matched_skills.map((s) => (
-                                <span
-                                  key={s}
-                                  className="rounded-full bg-teal-500/10 px-2 py-0.5 text-[11px] font-medium text-teal-300 ring-1 ring-inset ring-teal-500/30"
-                                >
-                                  {s}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          {c.missing_required.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-600">
-                                Missing
-                              </span>
-                              {c.missing_required.map((s) => (
-                                <span
-                                  key={s}
-                                  className="rounded-full bg-rose-500/10 px-2 py-0.5 text-[11px] font-medium text-rose-300 ring-1 ring-inset ring-rose-500/30"
-                                >
-                                  {s}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          {c.transferable.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                title="Adjacent skills (skill2vec) the candidate could transfer into"
-                                className="text-[10px] font-semibold uppercase tracking-wider text-zinc-600"
-                              >
-                                Adjacent
-                              </span>
-                              {c.transferable.map((s) => (
-                                <span
-                                  key={s}
-                                  title="Adjacent via skill2vec — candidate can transfer into this"
-                                  className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-300 ring-1 ring-inset ring-sky-500/30"
-                                >
-                                  {s}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
                       </div>
 
                       {/* fit score */}
@@ -302,34 +220,17 @@ export default function TalentPage() {
                           {c.fit_score.toFixed(1)}
                         </div>
                         <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                          Fit score
+                          Shortlist chance
                         </div>
                         <div className={`text-[11px] font-medium ${band.text}`}>{band.label}</div>
                       </div>
                     </div>
 
-                    {/* component breakdown */}
-                    <div className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 border-t border-zinc-800/70 pt-4 sm:grid-cols-2">
-                      {COMPONENT_ORDER.filter((k) => c.components[k] != null).map((k) => {
-                        const value = c.components[k];
-                        return (
-                          <div key={k} className="flex items-center gap-2.5">
-                            <span className="w-24 shrink-0 text-[11px] text-zinc-500">
-                              {COMPONENT_LABELS[k] ?? k}
-                            </span>
-                            <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800/80">
-                              <span
-                                className={`block h-full rounded-full ${COMPONENT_BAR[k] ?? "bg-zinc-400"}`}
-                                style={{ width: `${Math.max(2, Math.round(value))}%` }}
-                              />
-                            </span>
-                            <span className="w-8 shrink-0 text-right text-[11px] font-semibold tabular-nums text-zinc-300">
-                              {Math.round(value)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    {c.suitability && (
+                      <div className="mt-4 border-t border-zinc-800/70 pt-4">
+                        <SuitabilityBreakdown s={c.suitability} compact />
+                      </div>
+                    )}
 
                     {/* actions */}
                     <div className="mt-4 flex flex-wrap items-center gap-2">

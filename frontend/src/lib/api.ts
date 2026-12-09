@@ -59,9 +59,6 @@ import {
   RecommendationFeedResponse,
   ResumeOptimizeResponse,
   RoadmapResponse,
-  SimulateRequest,
-  SimulateResponse,
-  SimulationListResponse,
   Skill,
   StepCompleteResponse,
   WhatIfRequest,
@@ -269,7 +266,7 @@ export async function getJobs(filters?: {
   skill?: string;
   min_salary?: number;
   page?: number;
-}): Promise<JobListResponse> {
+}, signal?: AbortSignal): Promise<JobListResponse> {
   const base = getBrowserApiBaseUrl();
   const params = new URLSearchParams();
   if (filters?.q) params.set("q", filters.q);
@@ -286,6 +283,7 @@ export async function getJobs(filters?: {
   const res = await fetch(`${base}/api/v1/jobs?${params.toString()}`, {
     cache: "no-store",
     headers: optionalAuthHeaders(),
+    signal,
   });
   if (!res.ok) {
     throw new Error("Failed to fetch jobs");
@@ -457,6 +455,7 @@ export async function simulateWhatIf(
 export async function getRecommendations(
   token: string,
   limit: number = 20,
+  signal?: AbortSignal,
 ): Promise<RecommendationFeedResponse> {
   const base = getBrowserApiBaseUrl();
   const res = await fetch(`${base}/api/v1/recommendations?limit=${limit}`, {
@@ -465,6 +464,7 @@ export async function getRecommendations(
       Accept: "application/json",
     },
     cache: "no-store",
+    signal,
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: "Failed to fetch recommendations" }));
@@ -520,7 +520,7 @@ export async function getMyApplicationStats(token: string): Promise<ApplicationS
   return res.json();
 }
 
-// ---------------- Phase 2: Gap / Roadmap / Simulator / Careers ---------------- //
+// ---------------- Phase 2: Gap / Roadmap / Careers ---------------- //
 
 async function authedJson<T>(url: string, token: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
@@ -563,25 +563,6 @@ export async function completeRoadmapStep(
   });
 }
 
-export async function runSimulation(
-  payload: SimulateRequest,
-  token: string,
-): Promise<SimulateResponse> {
-  const base = getBrowserApiBaseUrl();
-  return authedJson(`${base}/api/v1/simulate`, token, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function getSimulations(
-  token: string,
-  limit: number = 10,
-): Promise<SimulationListResponse> {
-  const base = getBrowserApiBaseUrl();
-  return authedJson(`${base}/api/v1/simulations?limit=${limit}`, token);
-}
-
 export async function discoverCareers(token: string): Promise<DiscoverResponse> {
   const base = getBrowserApiBaseUrl();
   return authedJson(`${base}/api/v1/careers/discover`, token);
@@ -613,11 +594,12 @@ export async function resetPreferences(token: string): Promise<PreferenceState> 
   });
 }
 
-export async function searchJobsNL(q: string): Promise<JobNlResponse> {
+export async function searchJobsNL(q: string, signal?: AbortSignal): Promise<JobNlResponse> {
   const base = getBrowserApiBaseUrl();
   const res = await fetch(`${base}/api/v1/jobs/nl?q=${encodeURIComponent(q)}`, {
     cache: "no-store",
     headers: optionalAuthHeaders(),
+    signal,
   });
   if (!res.ok) {
     throw new Error("Natural-language search failed");
@@ -894,6 +876,22 @@ export async function putAdminConfig(
   return authedJson(`${base}/api/v1/admin/config`, token, {
     method: "PUT",
     body: JSON.stringify({ weights }),
+  });
+}
+
+export async function getRankingConfig(token: string): Promise<import("./types").RankingConfigResponse> {
+  const base = getBrowserApiBaseUrl();
+  return authedJson(`${base}/api/v1/admin/ranking-config`, token);
+}
+
+export async function putRankingConfig(
+  config: import("./types").ExternalRankingConfig,
+  token: string,
+): Promise<{ status: string; config: import("./types").ExternalRankingConfig }> {
+  const base = getBrowserApiBaseUrl();
+  return authedJson(`${base}/api/v1/admin/ranking-config`, token, {
+    method: "PUT",
+    body: JSON.stringify(config),
   });
 }
 

@@ -11,7 +11,6 @@ import {
   Building2,
   Compass,
   FileText,
-  GitBranch,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -123,10 +122,6 @@ export function Navbar() {
           <Link href="/careers" className={`${navLinkClass(pathname === "/careers")}${linkExtra}`}>
             <Route className="h-3.5 w-3.5 shrink-0" />
             Careers
-          </Link>
-          <Link href="/simulator" className={`${navLinkClass(pathname === "/simulator")}${linkExtra}`}>
-            <GitBranch className="h-3.5 w-3.5 shrink-0" />
-            What-If
           </Link>
           <Link href="/saved" className={`${navLinkClass(pathname === "/saved")}${linkExtra}`}>
             <Bookmark className="h-3.5 w-3.5 shrink-0" />

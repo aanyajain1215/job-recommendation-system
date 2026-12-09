@@ -275,12 +275,6 @@ function RoadmapContent() {
           >
             <ArrowLeft className="h-4 w-4" /> Review the gap first
           </Link>
-          <Link
-            href="/simulator"
-            className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-2.5 text-sm font-semibold text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 transition-colors"
-          >
-            What-If Simulator <ArrowRight className="h-4 w-4" />
-          </Link>
         </div>
       </div>
     </div>
