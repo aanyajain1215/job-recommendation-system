@@ -7,11 +7,11 @@ import { getPostingTalent } from "@/lib/api";
 import { PostingTalent } from "@/lib/types";
 import { EmployerLoading, useEmployerAuth } from "@/lib/use-employer-auth";
 import { PostingTabs } from "@/components/posting-tabs";
+import { ApplicantResumeButton } from "@/components/applicant-resume-button";
 import { StagePill, fitBand } from "@/components/stage-pill";
 import { ProvenanceNote, SuitabilityBreakdown } from "@/components/match-breakdown";
 import {
   ArrowLeft,
-  FileText,
   Lock,
   Mail,
   MapPin,
@@ -237,15 +237,7 @@ export default function TalentPage() {
                       {(c.resume_url || c.email) && (
                         <span className="inline-flex items-center gap-2">
                           {c.resume_url && (
-                            <a
-                              href={c.resume_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900/60 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
-                            >
-                              <FileText className="h-3.5 w-3.5" />
-                              View resume
-                            </a>
+                            <ApplicantResumeButton applicationId={c.application_id} token={token} />
                           )}
                         </span>
                       )}

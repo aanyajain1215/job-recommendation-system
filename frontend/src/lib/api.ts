@@ -140,6 +140,14 @@ export async function fetchMyResume(
   return { blob: await res.blob(), filename };
 }
 
+/** Employer/admin: fetch the resume an applicant submitted with an application. */
+export async function fetchApplicantResume(
+  applicationId: string,
+  token: string,
+): Promise<{ blob: Blob; filename: string }> {
+  return fetchMyResume(`/api/v1/employer/applications/${applicationId}/resume`, token);
+}
+
 export async function getMyProfile(token: string): Promise<ProfileDetail> {
   const base = getBrowserApiBaseUrl();
   const res = await fetch(`${base}/api/v1/profiles/me`, {

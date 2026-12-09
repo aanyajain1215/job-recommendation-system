@@ -7,17 +7,21 @@ Handles:
 - GET   /applications/{id}/history           — Audit trail of application status changes
 - GET   /employer/jobs/{job_id}/applications — Employer view of applicants (with strict ownership check)
 - PATCH /employer/applications/{id}/status   — Employer update applicant review status (with atomic history)
+- GET   /employer/applications/{id}/resume   — Employer downloads the resume submitted with an application
 """
 
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_user, require_roles
+from app.api.profiles import UPLOAD_DIR as RESUME_DIR
 from app.core.db import get_db
 from app.models.application import Application, ApplicationStatusHistory
 from app.models.enums import ApplicationStatus, InteractionType, JobStatus, UserRole
@@ -666,3 +670,62 @@ def update_application_status(
     db.refresh(app_record)
 
     return _format_employer_application_out(app_record)
+
+
+_RESUME_MEDIA = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".txt": "text/plain",
+}
+
+
+@router.get(
+    "/employer/applications/{application_id}/resume",
+    summary="Download the resume an applicant submitted",
+)
+def download_applicant_resume(
+    application_id: UUID,
+    current_user: Annotated[User, Depends(require_roles(UserRole.EMPLOYER, UserRole.ADMIN))],
+    db: Annotated[Session, Depends(get_db)],
+) -> FileResponse:
+    """Stream the resume attached to an application to the employer who owns the job.
+
+    Seekers' own download route (/profiles/me/resume) only ever serves the
+    caller's resume, so employers need this one. Uses the snapshot taken at
+    apply time, falling back to the applicant's current resume.
+    """
+    app_record = db.scalar(
+        select(Application)
+        .options(selectinload(Application.job), selectinload(Application.profile))
+        .where(Application.id == application_id)
+    )
+    if not app_record:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application record not found.")
+    if app_record.job.posted_by_user_id != current_user.id and current_user.role != UserRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view this applicant's resume.",
+        )
+
+    profile = app_record.profile
+    resume_url = app_record.resume_url_snapshot or (profile.resume_url if profile else None)
+    not_found = HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="This applicant has no resume file on the server.",
+    )
+    if not resume_url or profile is None:
+        raise not_found
+    stored_name = resume_url.split("file=")[-1] if "file=" in resume_url else Path(resume_url).name
+    # Stored files are "{profile_id}_{hex}{ext}": only serve the applicant's own file.
+    if not stored_name.startswith(f"{profile.id}_") or "/" in stored_name or "\\" in stored_name or ".." in stored_name:
+        raise not_found
+    target = RESUME_DIR / stored_name
+    if not target.is_file():
+        raise not_found
+
+    name = "_".join(p for p in (profile.first_name, profile.last_name) if p) or "Applicant"
+    return FileResponse(
+        path=target,
+        media_type=_RESUME_MEDIA.get(target.suffix.lower(), "application/octet-stream"),
+        filename=f"Resume_{name}{target.suffix}",
+    )

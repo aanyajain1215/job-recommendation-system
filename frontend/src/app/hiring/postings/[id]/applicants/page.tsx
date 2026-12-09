@@ -12,13 +12,13 @@ import {
 import { ApplicationStatus, EmployerApplication, PostingPipeline } from "@/lib/types";
 import { EmployerLoading, useEmployerAuth } from "@/lib/use-employer-auth";
 import { PostingTabs } from "@/components/posting-tabs";
+import { ApplicantResumeButton } from "@/components/applicant-resume-button";
 import { STAGES, STAGE_META, StagePill } from "@/components/stage-pill";
 import {
   ArrowLeft,
   Calendar,
   ChevronDown,
   ChevronUp,
-  FileText,
   Filter,
   Gauge,
   Mail,
@@ -500,15 +500,7 @@ export default function ApplicantsPage() {
                         </select>
 
                         {(app.resume_url_snapshot || p?.resume_url) && (
-                          <a
-                            href={(app.resume_url_snapshot || p?.resume_url) as string}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900/60 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
-                          >
-                            <FileText className="h-3.5 w-3.5" />
-                            View resume
-                          </a>
+                          <ApplicantResumeButton applicationId={app.id} token={token} />
                         )}
                       </div>
                     </div>

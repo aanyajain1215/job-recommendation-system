@@ -9,6 +9,7 @@ Covers:
 - GET   /api/v1/applications/me/stats (lightweight status aggregation)
 - GET   /api/v1/employer/jobs/{job_id}/applications (ownership verification 403 & success 200)
 - PATCH /api/v1/employer/applications/{id}/status (status update)
+- GET   /api/v1/employer/applications/{id}/resume (owner/admin download, 403 for others)
 """
 
 from uuid import UUID, uuid4
@@ -16,11 +17,13 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.api.profiles import UPLOAD_DIR
 from app.core.db import SessionLocal
 from app.main import app
 from app.models.enums import InteractionType
 from app.models.interaction import Interaction
 from app.models.job import Job
+from app.models.profile import Profile
 from app.models.user import User
 
 client = TestClient(app, raise_server_exceptions=False)
@@ -287,3 +290,59 @@ class TestApplicationsAPI:
         stats_resp = client.get("/api/v1/applications/me/stats", headers=seeker_user["headers"])
         assert stats_resp.status_code == 200
         assert stats_resp.json()["shortlisted"] >= 1
+
+    def test_employer_downloads_applicant_resume(
+        self, seeker_user, employer_user, another_employer, sample_job
+    ):
+        """The owning employer can open the resume submitted with an application;
+        other employers and the seeker themselves (via this route) cannot."""
+        body = b"Jane Doe\nPython, PostgreSQL, 6 years backend engineering\n"
+        up = client.post(
+            "/api/v1/profiles/me/resume",
+            headers=seeker_user["headers"],
+            files={"file": ("resume.txt", body, "text/plain")},
+        )
+        assert up.status_code == 200, up.text
+        stored = up.json()["stored_filename"]
+        try:
+            app_id = client.post(
+                f"/api/v1/jobs/{sample_job['id']}/apply",
+                headers=seeker_user["headers"],
+                json={},
+            ).json()["id"]
+            url = f"/api/v1/employer/applications/{app_id}/resume"
+
+            owner = client.get(url, headers=employer_user["headers"])
+            assert owner.status_code == 200, owner.text
+            assert owner.content == body
+            assert owner.headers["content-type"].startswith("text/plain")
+
+            assert client.get(url, headers=another_employer["headers"]).status_code == 403
+            assert client.get(url, headers=seeker_user["headers"]).status_code == 403
+            assert client.get(url).status_code == 401
+            missing = f"/api/v1/employer/applications/{uuid4()}/resume"
+            assert client.get(missing, headers=employer_user["headers"]).status_code == 404
+
+            # File gone from disk -> clean 404, not a 500.
+            (UPLOAD_DIR / stored).unlink()
+            assert client.get(url, headers=employer_user["headers"]).status_code == 404
+        finally:
+            (UPLOAD_DIR / stored).unlink(missing_ok=True)
+
+    def test_employer_resume_404_when_applicant_has_none(
+        self, seeker_user, employer_user, sample_job
+    ):
+        app_id = client.post(
+            f"/api/v1/jobs/{sample_job['id']}/apply",
+            headers=seeker_user["headers"],
+            json={},
+        ).json()["id"]
+        with SessionLocal() as db:
+            assert db.scalar(
+                select(Profile.resume_url).where(Profile.user_id == UUID(seeker_user["id"]))
+            ) is None
+        resp = client.get(
+            f"/api/v1/employer/applications/{app_id}/resume",
+            headers=employer_user["headers"],
+        )
+        assert resp.status_code == 404
