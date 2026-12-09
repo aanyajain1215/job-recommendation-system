@@ -135,16 +135,18 @@ volumes (same database) and mounts the new code; the main checkout and
 
 1. Back up: `docker exec jobrec-aanya-postgres pg_dump -U jobrec -d jobrec -Fc -f /tmp/pre_0021.dump`, then `docker cp` it out and keep it.
 2. Record checksums of every table (read-only).
-3. `docker compose -p jobrec-aanya -f docker-compose.yml -f docker-compose.aanya.yml up -d --build backend frontend` (migrates to 0021 on start).
+3. `docker compose -p jobrec-aanya -f docker-compose.yml -f docker-compose.aanya.yml up -d --no-deps backend frontend` (migrates to 0021 on start; `--no-deps` leaves the postgres container alone). Add `--build` only if dependencies changed (they did not). `frontend/node_modules` in the worktree must be a plain folder, not a link to another checkout: Next.js refuses links that leave the mounted folder.
 4. Check: `alembic_version` = `0021_ranking_overhaul`, checksums of all pre-existing columns unchanged, `/api/v1/health` = 200, pages load.
 
 **Rollback:**
 
 1. From the feature worktree: `docker compose -p jobrec-aanya -f docker-compose.yml -f docker-compose.aanya.yml stop backend`.
 2. Still from the feature worktree (the 0021 file must exist): `docker compose -p jobrec-aanya -f docker-compose.yml -f docker-compose.aanya.yml run --rm backend alembic downgrade 0020_mcq_assessments`.
-3. From the main checkout (`verify-skill`): `docker compose -p jobrec-aanya -f docker-compose.yml -f docker-compose.aanya.yml up -d --build backend frontend`.
+3. From the main checkout (`verify-skill`): `docker compose -p jobrec-aanya -f docker-compose.yml -f docker-compose.aanya.yml up -d --no-deps --force-recreate backend frontend`.
 4. Check: `alembic_version` = `0020_mcq_assessments`, checksums equal the pre-cut-over record.
 5. Last resort: restore the step-1 dump into the database.
+
+**Done 2026-12-09:** backup `db_backups/jobrec-aanya_pre_0021_20261209.dump` and checksum record `db_backups/checksums_pre_0021_20261209.json` (next to the repositories, not in git). After the cut-over the live database is at 0021, all 37 tables keep every pre-existing column identical (20 users, 15 profiles, 7 jobs, 4 applications, 10 skill tests), 63 skills got experience months and 3 got their verifying test linked.
 
 ## 7. Known limitations
 
