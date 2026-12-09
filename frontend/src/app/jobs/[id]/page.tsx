@@ -18,6 +18,9 @@ import {
   Calendar,
   CheckCircle,
   ExternalLink,
+  Eye,
+  Pencil,
+  Users,
   Globe,
   MapPin,
   Send,
@@ -36,6 +39,9 @@ export default function JobDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hasApplied, setHasApplied] = useState(false);
+  // Only job seekers (or logged-out visitors, who get sent to /login) can
+  // apply or save. Employers and admins see management actions instead.
+  const isSeeker = !user || user.role === "job_seeker";
 
   useEffect(() => {
     if (jobId) {
@@ -48,7 +54,7 @@ export default function JobDetailPage() {
 
   // Check if candidate has already applied on load
   useEffect(() => {
-    if (user && token && jobId) {
+    if (user && token && jobId && user.role === "job_seeker") {
       getMyApplications(token)
         .then((apps) => {
           if (apps.some((a) => a.job_id === jobId)) {
@@ -223,7 +229,33 @@ export default function JobDetailPage() {
             )}
 
             <div className="mt-4">
-              {hasApplied ? (
+              {!isSeeker ? (
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                  {user && (user.id === job.posted_by_user_id || user.role === "admin") && !job.external_url ? (
+                    <>
+                      <Link
+                        href={`/hiring/postings/${job.id}/applicants`}
+                        className="inline-flex items-center gap-2 rounded-xl bg-teal-500 px-6 py-3 text-sm font-semibold text-zinc-950 shadow-lg shadow-teal-500/25 hover:bg-teal-400 active:scale-[0.98] transition-all"
+                      >
+                        <Users className="h-4 w-4" />
+                        View Applicants
+                      </Link>
+                      <Link
+                        href={`/hiring/postings/${job.id}/edit`}
+                        className="inline-flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900/60 px-5 py-3 text-sm font-semibold text-zinc-200 hover:bg-zinc-800 active:scale-[0.98] transition-all"
+                      >
+                        <Pencil className="h-4 w-4" />
+                        Edit Posting
+                      </Link>
+                    </>
+                  ) : (
+                    <div className="inline-flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900/60 px-5 py-3 text-sm font-medium text-zinc-300">
+                      <Eye className="h-4 w-4" />
+                      Viewing as {user?.role === "admin" ? "admin" : "employer"} — only job seekers can apply
+                    </div>
+                  )}
+                </div>
+              ) : hasApplied ? (
                 <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-5 py-2.5 text-sm font-semibold text-emerald-300">
                   <CheckCircle className="h-4 w-4" />
                   Application Submitted
