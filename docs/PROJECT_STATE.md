@@ -1,6 +1,6 @@
 # JobRec — Project State (Current Snapshot)
 
-> Snapshot date: **2026-04-16** (repository state); ML section 2a updated **2026-11-20**. This document summarizes the current implementation, workflow, and operational notes. For historical design intent, see [`DESIGN.md`](DESIGN.md).
+> Snapshot date: **2026-04-16** (repository state); ML section 2a updated **2026-11-20**; section 2b (ranking overhaul) **2026-12-09**. This document summarizes the current implementation, workflow, and operational notes. For historical design intent, see [`DESIGN.md`](DESIGN.md).
 
 ## 1. Current implementation summary
 
@@ -16,7 +16,7 @@
    - **Live Adzuna jobs** are fetched at query time and merged into search/recommendation responses (transient `adzuna-*` listings, external apply URL).
    - **Native jobs** can exist as platform postings (DB-backed flows).
 3. **Recommendation/search:** candidate retrieval + learned ranking + calibrated scoring + explanation/trace outputs (implementation varies by path/config).
-4. **Career tools:** skill gap, roadmap, simulator, resume/profile features.
+4. **Career tools:** skill gap, roadmap, resume/profile features, skill tests (the seeker What-If simulator was removed in Dec 2026).
 5. **Saved jobs UX:** native saves via backend; external Adzuna listings can be saved locally in-browser for the Saved Jobs view.
 
 ## 2. M0–M5 pipeline (current)
@@ -27,7 +27,7 @@
 | **M1 Skill graph** | Relational GraphSAGE over directed Skill–Role–Project graph (inductive, contrastive link prediction; hybrid graph+embedding transfer usage) | Training/eval via ML scripts and unified evaluator |
 | **M2 Ranking** | PyTorch DCN-v2 neural ranker (31-feature schema), profile-split eval with heuristic/LightGBM baselines | Ranker artifacts/metrics in `backend/ml/artifacts/` and `backend/ml/reports/` |
 | **M3 Calibration** | Calibrator trained on DCN-v2 logits (`input_kind=dcn_logit`) with stratified OOF pre/post ECE/Brier metrics; production fit on validation logits | Calibrator artifacts and calibration outputs in `backend/ml/artifacts/` |
-| **M4 Bandit/personalization** | NeuralUCB contextual bandit with OPE evaluation (IPS/SNIPS/cumulative regret) | `backend/ml/eval_bandit.py`, `backend/ml/artifacts/bandit_ope_report.json`, regret/metrics artifacts |
+| **M4 Bandit/personalization** | NeuralUCB contextual bandit with OPE evaluation (IPS/SNIPS/cumulative regret). **Disabled since Dec 2026** (`PERSONALIZATION_ENABLED=false`); feedback is still stored | `backend/ml/eval_bandit.py`, `backend/ml/artifacts/bandit_ope_report.json`, regret/metrics artifacts |
 | **M5 Planning** | 3-stage Agentic Planner–Critic roadmap generation with `agent_trace` (gap/prereq analysis, curriculum/project planning, feasibility/grounding critic) | Evaluated on real DB `(profile, job)` pairs in unified evaluation |
 
 ### Unified evaluation
@@ -86,6 +86,16 @@ python ml/calibrate.py --data-dir ml/datasets/careerbuilder --no-register
 python ml/evaluate_all.py
 ```
 
+## 2b. Ranking overhaul (Dec 2026)
+
+Native and Adzuna jobs are ranked by separate learned pipelines; full details, results and reproduce commands in [`RANKING_OVERHAUL.md`](RANKING_OVERHAUL.md).
+
+- **Platform jobs:** recruiter conjoint model gives P(shortlist) from verified / experience evidence per required skill and career stage. Strong match = at least the job's reference candidate (all required skills verified at the required level).
+- **Adzuna jobs:** LightGBM LambdaRank (monotone, Platt-calibrated, TreeSHAP explanations) for P(fit) x seeker conjoint P(apply). Test NDCG@10 0.776; admin can scale each criterion's learned effect.
+- **Supporting models:** BGE + TF-IDF job-level classifier, experience prior (profile level bands), IRT for skill tests (inactive until 200 answers).
+- **Conjoint models are fitted on SYNTHETIC survey data** until the real survey is run.
+- AI Recommendations show strong matches only; the seeker What-If simulator is removed; M4 is off.
+
 ## 3. Frontend/UI state (current)
 
 - **Theme:** yellow + blue, high-visibility light palette with larger/bolder typography
@@ -98,7 +108,7 @@ python ml/evaluate_all.py
 ## 4. Database & migrations
 
 - Alembic migration chain is present under `backend/alembic/versions/`
-- Current head in this repo includes: `0013_m0_bge768_embeddings`, `0013_phase1_integrity`, `0014_phase2_traceability` (upgrade with `alembic upgrade head`)
+- Current head: `0021_ranking_overhaul` (additive: education, graduation year, career goals, experience months, verified score/level, test results, required proficiency). Upgrade with `alembic upgrade head`; rollback to `0020_mcq_assessments` is tested (see `RANKING_OVERHAUL.md`)
 - Backend Docker startup applies migrations automatically
 - Live Adzuna results are query-time/transient (not persisted as native job rows)
 
@@ -127,7 +137,8 @@ docker compose up -d
 
 - **Live jobs depend on Adzuna credentials/config** (`ADZUNA_APP_ID`, `ADZUNA_APP_KEY`, `ADZUNA_COUNTRY`) for external results.
 - **External saved jobs** (Adzuna) are stored in browser local storage (not server-side DB records).
-- **Large fine-tuned model weights** (e.g. `.safetensors` for bi-encoder/cross-encoder) may be kept local/untracked due to size; regenerate via ML training scripts as needed.
+- **Large fine-tuned model weights** (`.safetensors`, e.g. bi-encoder/cross-encoder and `job_level_classifier_v1/model.safetensors`) are git-ignored and kept local; regenerate via ML training scripts (`python -m ml.train_job_level` for the job-level model) or copy them and check the copy against `backend/ml/artifacts/CHECKSUMS_ranking_overhaul.sha256`.
+- **Model warm-up:** the backend loads the ranking models in a background thread at start (`RANKING_WARMUP`); the first minute after start, the job-level model may still be loading.
 - **Evaluation/runtime variability:** some features/tests depend on DB state, model artifacts, environment flags, and optional LLM/provider availability.
 - **M4/M5 results:** performance characteristics and coverage depend on current data/artifacts/benchmark setup; refer to `backend/ml/reports/master_project_evaluation.json` and related artifacts for the latest measured outputs.
 - **Browser caching:** after frontend changes, use hard refresh/incognito if stale UI appears.

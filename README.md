@@ -9,7 +9,7 @@ JobRec is a full-stack job recommendation and career-path platform built with **
 ### Core capabilities
 - **Job discovery & recommendations:** candidate generation + learned ranking + calibrated match scores
 - **Live jobs:** query-time **Adzuna** results are fetched and merged into search/recommendation flows (transient `adzuna-*` listings, external apply). Native employer-posted jobs are supported in-app.
-- **Career intelligence:** skill-gap analysis, roadmap generation, simulator, resume optimization, and profile-driven personalization
+- **Career intelligence:** skill-gap analysis, roadmap generation, skill tests, resume optimization, and profile-driven personalization
 - **Skill gaps everywhere:** every job in search, AI search and recommendations shows your gap (have / learning / transferable / missing), live listings included
 - **Skills & experience from your resume:** skills, years and roles are extracted automatically and stay fully editable (claimed proficiency, years per skill, add/remove skills); each role has an employment type (full-time / part-time / internship / freelance, inferred from the title when unset) and the technologies used
 - **Skill assessments (Copilot):** "Verify level" on a profile skill, or "verify my Python skill" in the chat, runs a 5-question multiple-choice test at the claimed level (basics, find-the-output, tricky concept, pick-the-right-code, find-the-output). The LLM only writes the questions (each is re-solved by the LLM to check its answer key, and options are shuffled in code); grading is deterministic: 3/5 verifies the tested level, fewer verifies one level lower, and 4/5+ offers a test one level higher. The answer key is never sent to the browser before the question is answered. Claimed and assessed proficiency are stored separately (`profile_skills.assessed_proficiency_level`).
@@ -196,11 +196,12 @@ npm run build
 ## Database migrations
 
 - Alembic versions: `backend/alembic/versions/`
-- Current migration chain runs linearly through **`0019_skill_assessments`** (`0015_career_goals` → `0016_copilot` → `0017_admin_trust` → `0018_job_reports` → `0019_skill_assessments` on top of `0014_phase2_traceability`)
+- Current migration chain runs linearly through **`0021_ranking_overhaul`** (`0015_career_goals` → `0016_copilot` → `0017_admin_trust` → `0018_job_reports` → `0019_skill_assessments` → `0020_mcq_assessments` → `0021_ranking_overhaul` on top of `0014_phase2_traceability`)
 - Docker startup applies migrations automatically; for local runs use `alembic upgrade head`
 
 ## Additional docs
 
 - [`docs/DESIGN.md`](docs/DESIGN.md) — original/expanded technical design (historical reference)
 - [`docs/PROJECT_STATE.md`](docs/PROJECT_STATE.md) — project state snapshot and operational notes
+- [`docs/RANKING_OVERHAUL.md`](docs/RANKING_OVERHAUL.md) — Dec 2026 ranking overhaul: separate native / Adzuna ranking, models and results, migration 0021, cut-over and rollback
 - ML reports under `backend/ml/reports/` — latest evaluation outputs (when generated)
