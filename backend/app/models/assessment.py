@@ -39,6 +39,15 @@ class SkillAssessment(Base):
     # 1 = beginner, 2 = intermediate, 3 = advanced
     current_difficulty: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # What the attempt measured (0021), separate from the level it produced
+    proficiency_score: Mapped[float | None] = mapped_column(Float, nullable=True)   # 0-100 IRT reference scale
+    correct_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    question_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pass_mark: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    theta: Mapped[float | None] = mapped_column(Float, nullable=True)
+    p_at_or_above: Mapped[float | None] = mapped_column(Float, nullable=True)
+    scoring_method: Mapped[str | None] = mapped_column(String(12), nullable=True)   # "irt" | "pass_mark"
     weaknesses: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

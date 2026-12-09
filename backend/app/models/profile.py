@@ -133,6 +133,15 @@ class Profile(Base):
         ARRAY(String(150)),
         nullable=True,
     )
+    # Career goals (0021): several job types / work arrangements may be wanted
+    preferred_employment_types: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    preferred_work_modes: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    # Eligibility (0021): auto-filled from the resume ("resume"), never
+    # overwritten by a re-parse once the user edits them ("user").
+    graduation_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    graduation_year_source: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    education_level: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    education_level_source: Mapped[str | None] = mapped_column(String(10), nullable=True)
     embedding: Mapped[list[float] | None] = mapped_column(
         Vector(768),
         nullable=True,

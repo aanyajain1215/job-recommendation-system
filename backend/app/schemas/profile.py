@@ -10,13 +10,23 @@ from app.models.enums import ProficiencyLevel, WorkMode
 class ProfileSkillItem(BaseModel):
     skill_name: str
     category: str | None = None
-    # claimed by the user (or extracted from the resume) — editable
-    proficiency_level: ProficiencyLevel | None = None
+    # Experience with the skill: months (preferred) or years (older clients).
+    # Both unset = "Experience not set".
+    experience_months: int | None = Field(default=None, ge=0, le=720)
     years_of_experience: float | None = Field(default=None, ge=0, le=60)
-    # assessed by a Copilot skill assessment — read-only (ignored on update)
+    # ---- read-only (ignored on update) ----
+    # level implied by experience (learned experience prior, ordinal median);
+    # None when experience is not set. Never chosen by hand.
+    experience_level: ProficiencyLevel | None = None
+    # kept for older clients: equals experience_level
+    proficiency_level: ProficiencyLevel | None = None
+    # latest verification result (MCQ test, IRT-scored)
     assessed_proficiency_level: ProficiencyLevel | None = None
+    verified_score: float | None = None
+    verified_assessment_id: UUID | None = None
     assessed_at: datetime | None = None
     assessment_weaknesses: list[str] | None = None
+    source: str | None = None
 
 
 class EducationItem(BaseModel):
@@ -66,6 +76,13 @@ class ProfileUpdateRequest(BaseModel):
     # [] clears, None leaves unchanged
     target_roles: list[str] | None = Field(default=None, max_length=5)
     learning_skills: list[str] | None = Field(default=None, max_length=25)
+    # ---- 0021: eligibility (user edits win over resume auto-fill) ----
+    # graduation_year: 0 clears; education_level: "" clears
+    graduation_year: int | None = Field(default=None, ge=0, le=2100)
+    education_level: Literal["high_school", "diploma", "bachelor", "master", "doctorate", ""] | None = None
+    # ---- 0021: career goals ([] clears, None leaves unchanged) ----
+    preferred_employment_types: list[Literal["full_time", "part_time", "internship", "contract", "temporary"]] | None = None
+    preferred_work_modes: list[WorkMode] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -216,6 +233,15 @@ class ProfileDetailResponse(BaseModel):
     target_family: str | None = None
     target_roles: list[str] | None = None
     learning_skills: list[str] | None = None
+    graduation_year: int | None = None
+    graduation_year_source: str | None = None
+    education_level: str | None = None
+    education_level_source: str | None = None
+    career_stage: str | None = None   # student_final | student_early | fresher | experienced | unknown
+    # learned month bands behind "From experience" (so the UI can show the level while editing)
+    experience_level_bands: dict[str, dict[str, int | None]] | None = None
+    preferred_employment_types: list[str] | None = None
+    preferred_work_modes: list[str] | None = None
     education_rows: list[EducationResponse] = []
     experience_rows: list[ExperienceResponse] = []
     project_rows: list[ProjectResponse] = []

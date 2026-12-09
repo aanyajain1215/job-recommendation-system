@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import ApplicationStatus, ExperienceLevel, JobStatus
+from app.models.enums import ApplicationStatus, ExperienceLevel, JobStatus, ProficiencyLevel
 
 
 class CompanyDetailOut(BaseModel):
@@ -95,14 +95,17 @@ class TalentCandidateOut(BaseModel):
     email: str | None = None
     status: ApplicationStatus
     applied_at: datetime
-    # same 0-100 scale the candidate sees for this job (weights sum to 1)
+    # 100 x P(shortlist) from the recruiter model — the same number the candidate sees
     fit_score: float
-    # per-component 0-100 breakdown — the "explainable fit" bars
+    # per required skill: probability (0-100) of the most likely evidence category
     components: dict[str, float]
     matched_skills: list[str] = []
     missing_required: list[str] = []
     # skills the candidate lacks but can transfer into (skill2vec adjacency)
     transferable: list[str] = []
+    # recruiter-model breakdown: verified / unverified / missing skills with the
+    # level required, the candidate's evidence and each skill's contribution
+    suitability: dict | None = None
 
 
 class PostingTalentOut(BaseModel):
@@ -175,6 +178,8 @@ class WhatIfRequest(BaseModel):
 
     # canonical skill names to un-require (validated against the posting)
     drop_required_skills: list[str] = []
+    # skill name -> proficiency level to require instead (validated against the posting)
+    required_levels: dict[str, ProficiencyLevel] = {}
     experience_level: ExperienceLevel | None = None
     is_remote: bool | None = None
     salary_min: int | None = Field(default=None, ge=0)
@@ -200,7 +205,7 @@ class WhatIfOut(BaseModel):
     reach_before: int
     reach_after: int
     total_seekers: int
-    # own applicants only: avg fit score under the simulated posting
+    # own applicants only: mean 100 x P(shortlist) (recruiter model) under the simulated posting
     applicants_scored: int
     avg_fit_before: float | None = None
     avg_fit_after: float | None = None

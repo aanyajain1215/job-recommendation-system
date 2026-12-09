@@ -40,7 +40,10 @@ class RecommendationItem(BaseModel):
     )
     match_score: float = Field(ge=0.0, le=100.0, description="Overall match percentage (0-100)")
     skill_match_score: float = Field(ge=0.0, le=100.0, description="Explicit skill overlap percentage")
-    content_similarity_score: float = Field(ge=0.0, le=100.0, description="Semantic (embedding) similarity percentage")
+    content_similarity_score: float | None = Field(
+        default=None, ge=0.0, le=100.0,
+        description="Resume-job text fit (cross-encoder) percentage; None for native jobs, which are ranked on skill evidence",
+    )
     matched_skills: list[str] = Field(default_factory=list, description="Skills possessed by seeker required or preferred by job")
     missing_skills: list[str] = Field(default_factory=list, description="Required job skills missing from seeker profile")
     match_reasons: list[str] = Field(default_factory=list, description="Human-readable explanation of why this job matches")
@@ -60,6 +63,12 @@ class RecommendationItem(BaseModel):
         description="Exploration propensity for this slot (1.0 = always shown; logged for IPS)",
     )
     bandit: dict | None = Field(default=None, description="Bandit/RL exploration metadata when applicable")
+    source_group: Literal["native", "adzuna"] | None = Field(default=None, description="Which ranking produced the item")
+    ranking: dict[str, Any] | None = Field(
+        default=None,
+        description="Full breakdown from the learned ranker: native = per-skill verified/unverified suitability, "
+                    "adzuna = P(fit) by criterion and P(apply) by preference",
+    )
 
 
 class RecommendationFeedResponse(BaseModel):
@@ -71,6 +80,9 @@ class RecommendationFeedResponse(BaseModel):
     strategy: str = "deterministic"
     model_version: str | None = None
     personalization_note: str | None = None
+    native_count: int = 0
+    external_count: int = 0
+    live_status: str = "skipped"
 
 
 class RecommendationEventCreate(BaseModel):

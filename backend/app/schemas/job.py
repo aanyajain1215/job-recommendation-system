@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import EmploymentType, ExperienceLevel, JobStatus
+from app.models.enums import EmploymentType, ExperienceLevel, JobStatus, ProficiencyLevel
 from app.schemas.user import CompanySummary
 
 
@@ -15,11 +15,17 @@ class JobSkillRequirement(BaseModel):
     category: str | None = None
     is_required: bool = True
     importance_weight: float = 1.0
+    # level the recruiter requires; None = implied by the job-level classifier
+    required_proficiency: ProficiencyLevel | None = None
 
 
 class JobSkillInput(BaseModel):
     skill_name: str = Field(min_length=1, max_length=100)
     is_required: bool = True
+    # level the candidate must have (verified or from experience); replaces
+    # importance weights in ranking. None = implied by the job-level classifier.
+    required_proficiency: ProficiencyLevel | None = None
+    # kept for API compatibility; not used by the shortlist model
     importance_weight: float = Field(default=1.0, ge=0.1, le=5.0)
 
 
@@ -121,6 +127,9 @@ class JobListResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+    # live Adzuna leg: ok | no_results | unavailable | rejected | not_configured | skipped
+    live_status: str = "skipped"
+    live_message: str | None = None
 
 
 class JobNlResponse(BaseModel):
@@ -128,6 +137,8 @@ class JobNlResponse(BaseModel):
 
     items: list[JobDetailResponse]
     total: int
+    live_status: str = "skipped"
+    live_message: str | None = None
     mode: str  # "llm" | "fts" (deterministic degrade)
     parsed_filters: dict[str, Any] = {}
     q: str

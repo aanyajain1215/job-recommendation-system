@@ -109,6 +109,17 @@ class ProfileSkill(Base):
         Float,
         nullable=True,
     )
+    # Experience with the skill in months (0021). NULL = "Experience not set".
+    # years_of_experience is kept in step (months / 12) for older readers.
+    experience_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Latest verification result (0021): level in assessed_proficiency_level,
+    # its 0-100 IRT proficiency score and the assessment that produced it.
+    verified_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    verified_assessment_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("skill_assessments.id", ondelete="SET NULL"), nullable=True
+    )
+    # failed attempts at the currently-targeted level since the last pass (retest rule)
+    failed_attempts_at_level: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     # Assessed proficiency (Copilot skill assessment, migration 0019) — kept
     # separate from the claimed ``proficiency_level`` above, never merged.
     assessed_proficiency_level: Mapped[ProficiencyLevel | None] = mapped_column(
@@ -153,6 +164,12 @@ class JobSkill(Base):
         Float,
         nullable=False,
         default=1.0,
+    )
+    # Level the recruiter requires (0021). NULL = not specified: the ranker
+    # then uses the level implied by the job-level classifier.
+    required_proficiency: Mapped[ProficiencyLevel | None] = mapped_column(
+        SQLEnum(ProficiencyLevel, name="proficiency_level", native_enum=True, create_type=False),
+        nullable=True,
     )
 
     # Relationships
