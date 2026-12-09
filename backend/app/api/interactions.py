@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.core.config import get_settings
 from app.core.db import SessionLocal, get_db
 from app.models.interaction import Interaction
 from app.models.job import Job
@@ -51,6 +52,8 @@ def _persist_interaction(
         db.add(row)
         db.commit()
         logger.debug("Interaction logged: user=%s job=%s type=%s", user_id, job_id, event_type)
+        if not get_settings().personalization_enabled:
+            return  # M4 off: the interaction is stored, no weights change
         # M4 skill affinities (plan §16): implicit save/apply/dismiss lean.
         # Best-effort — the interaction row above is already durable.
         try:
@@ -64,6 +67,8 @@ def _persist_interaction(
 
         # RL/bandit online update from observed interaction (best-effort)
         try:
+            if not get_settings().bandit_online_updates:
+                return
             from app.services import bandit
             from app.models.profile import Profile
             from sqlalchemy import select

@@ -381,18 +381,14 @@ class TestPostingTalent:
         assert cand["status"] == "applied"
         # privacy: only applicants are ever ranked — this row is the seeker
         assert cand["email"] == seeker["email"]
-        # explainable fit: score in range + all eight components present
+        # explainable fit: the recruiter-model suitability the candidate also sees;
+        # one component per posting skill
         assert 0.0 <= cand["fit_score"] <= 100.0
-        assert set(cand["components"]) == {
-            "semantic",
-            "skill",
-            "experience",
-            "education",
-            "project",
-            "location",
-            "salary",
-            "interest",
-        }
+        s = cand["suitability"]
+        assert s is not None and cand["fit_score"] == pytest.approx(s["score"])
+        assert set(cand["components"]) == {"Kubernetes", "Terraform"}
+        assert {r["skill"] for r in s["missing_skills"]} == {"Kubernetes", "Terraform"}
+        assert s["verified_skills"] == [] and s["unverified_skills"] == []
         # a fresh seeker holds none of the job's required skills
         # (Terraform is nice-to-have in the fixture, so only the required
         # Kubernetes lands in missing_required)

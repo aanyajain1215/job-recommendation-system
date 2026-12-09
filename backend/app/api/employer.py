@@ -15,6 +15,7 @@ Ownership rules
 import re
 import statistics
 from datetime import datetime, timedelta, timezone
+import logging
 from types import SimpleNamespace
 from typing import Annotated
 from uuid import UUID
@@ -55,9 +56,8 @@ from app.schemas.employer import (
 )
 from app.schemas.job import JobDetailResponse
 from app.services.embeddings import to_usd
-from app.services.recommender import _ProfileContext
-from app.services.scoring import score_pair
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/employer", tags=["employer"])
 
 EmployerOnly = Annotated[User, Depends(require_roles(UserRole.EMPLOYER, UserRole.ADMIN))]
@@ -308,7 +308,7 @@ def get_posting_pipeline(
 
 
 # --------------------------------------------------------------------------- #
-# E2: reverse talent match — the seeker engine run over OWN applicants only
+# E2: reverse talent match — applicants ranked by the recruiter model
 # --------------------------------------------------------------------------- #
 @router.get("/postings/{job_id}/talent", response_model=PostingTalentOut)
 def get_posting_talent(
@@ -316,19 +316,25 @@ def get_posting_talent(
     current_user: EmployerOnly,
     db: Annotated[Session, Depends(get_db)],
 ) -> PostingTalentOut:
-    """Rank this posting's applicants with the same 8-component engine the
-    candidates themselves see for the job (explainable fit, not a black box).
+    """Rank this posting's applicants by P(shortlist) from the recruiter
+    conjoint model (`ranking.native.suitability`): each required skill's
+    evidence (MCQ-verified level vs the level you require, else the level
+    implied by the candidate's experience) and career stage for the role.
+    The candidate sees the identical score for this job. Verified and
+    unverified skills are reported separately.
 
     Privacy boundary (plan §E2): only applicants who already applied to this
-    posting are ever returned — the global job-seeker pool is not queryable
-    from the employer surface. Nothing here auto-rejects: scores are assistive.
+    posting are ever returned. Nothing here auto-rejects: scores are assistive.
     """
+    from app.services import job_level
+    from app.services.ranking import native
+
     job = _owned_posting(db, current_user, job_id)
 
     rows = db.scalars(
         select(Application)
         .options(
-            selectinload(Application.profile),
+            selectinload(Application.profile).selectinload(Profile.skills).selectinload(ProfileSkill.skill),
             selectinload(Application.user),
         )
         .where(Application.job_id == job.id)
@@ -338,6 +344,11 @@ def get_posting_talent(
     job_skills = [
         js.skill.name for js in (job.skills or []) if js.skill is not None and js.skill.name
     ]
+    level_probs = None
+    if any(js.required_proficiency is None for js in (job.skills or [])):
+        level_probs = job_level.predict_one(job.title, job.description or "")
+    profiles = [a.profile for a in rows if a.profile is not None]
+    assessments = native.load_assessments(db, profiles) if profiles else {}
 
     candidates: list[TalentCandidateOut] = []
     for app in rows:
@@ -345,14 +356,15 @@ def get_posting_talent(
         if profile is None:
             continue
         try:
-            # one context per profile: skills, embedding, family, salary, …
-            ctx = _ProfileContext(profile)
-            result = score_pair(ctx.inputs_for(job))
+            s = native.suitability(db, profile, job, job_level_probs=level_probs, assessments=assessments)
         except Exception:
-            # a malformed profile must not sink the whole ranking
+            log.exception("suitability failed for application %s", app.id)
+            continue  # a malformed profile must not sink the whole ranking
+        if s is None:
             continue
 
         name = f"{profile.first_name} {profile.last_name}".strip() or "Unnamed candidate"
+        skill_rows = s.verified_skills + s.unverified_skills + s.missing_skills
         candidates.append(
             TalentCandidateOut(
                 application_id=app.id,
@@ -365,15 +377,16 @@ def get_posting_talent(
                 email=app.user.email if app.user else None,
                 status=app.status,
                 applied_at=app.applied_at,
-                fit_score=result.final,
-                components=result.components,
-                matched_skills=result.skill_detail.matched,
-                missing_required=result.skill_detail.missing_required,
-                transferable=result.skill_detail.transferable,
+                fit_score=s.score,
+                components={r.skill: round(100 * r.category_probs.get(r.category, 0.0), 1) for r in skill_rows},
+                matched_skills=[r.skill for r in skill_rows if r.has_skill],
+                missing_required=[r.skill for r in s.missing_skills if r.required],
+                transferable=[],
+                suitability=s.as_dict(),
             )
         )
 
-    candidates.sort(key=lambda c: c.fit_score, reverse=True)
+    candidates.sort(key=lambda c: (-c.fit_score, str(c.application_id)))
 
     return PostingTalentOut(
         job_id=job.id,
@@ -763,8 +776,9 @@ def simulate_posting_relaxation(
     Before/after for three things:
     - market reach: AGGREGATE count of seeker profiles holding all required
       skills (pool stays private — counts only)
-    - avg fit of the employer's OWN applicants under the simulated posting
-      (same 8-component engine, run against a duck-typed stand-in job)
+    - mean P(shortlist) of the employer's OWN applicants under the simulated
+      posting (the recruiter model the talent list uses, run against a
+      duck-typed stand-in job)
     - JD health score
 
     Plus ranked single-skill "biggest lever" options. The posting row is
@@ -786,6 +800,13 @@ def simulate_posting_relaxation(
             status.HTTP_400_BAD_REQUEST,
             f"Not required skills on this posting: {', '.join(sorted(unknown))}",
         )
+    on_posting = {js.skill.name.lower(): js.skill.name for js in (job.skills or []) if js.skill is not None}
+    level_override = {}
+    for name, level in (payload.required_levels or {}).items():
+        key = (name or "").strip().lower()
+        if key not in on_posting:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Not a skill on this posting: {name}")
+        level_override[key] = level
     eff_min = payload.salary_min if payload.salary_min is not None else job.salary_min
     eff_max = payload.salary_max if payload.salary_max is not None else job.salary_max
     if eff_min is not None and eff_max is not None and eff_min > eff_max:
@@ -798,13 +819,17 @@ def simulate_posting_relaxation(
     sim_skills = [
         SimpleNamespace(
             skill=js.skill,
+            skill_id=js.skill_id,
             is_required=bool(js.is_required) and js.skill.name.lower() not in drop_set,
             importance_weight=float(js.importance_weight or 1.0),
+            required_proficiency=level_override.get(js.skill.name.lower(), js.required_proficiency),
         )
         for js in (job.skills or [])
         if js.skill is not None
     ]
     sim_job = SimpleNamespace(
+        id=job.id,
+        employment_type=job.employment_type,
         skills=sim_skills,
         family=job.family,
         family_id=job.family_id,
@@ -829,24 +854,32 @@ def simulate_posting_relaxation(
     reach_before, total_seekers = _seeker_reach(db, canonical)
     reach_after, _ = _seeker_reach(db, after_canonical)
 
-    # ---- own applicants: fit before / after (one profile context each) ----
+    # ---- own applicants: P(shortlist) before / after (recruiter model) ----
+    from app.services import job_level
+    from app.services.ranking import native
+
     app_rows = db.scalars(
         select(Application)
-        .options(selectinload(Application.profile))
+        .options(selectinload(Application.profile).selectinload(Profile.skills).selectinload(ProfileSkill.skill))
         .where(Application.job_id == job.id)
     ).all()
+    profiles = [a.profile for a in app_rows if a.profile is not None]
+    assessments = native.load_assessments(db, profiles) if profiles else {}
+    level_probs = None
+    if any(js.required_proficiency is None for js in sim_skills):
+        level_probs = job_level.predict_one(job.title, job.description or "")
     fit_before: list[float] = []
     fit_after: list[float] = []
-    for app in app_rows:
-        profile = app.profile
-        if profile is None:
-            continue
+    for profile in profiles:
         try:
-            ctx = _ProfileContext(profile)
-            fit_before.append(score_pair(ctx.inputs_for(job)).final)
-            fit_after.append(score_pair(ctx.inputs_for(sim_job)).final)
+            before = native.suitability(db, profile, job, job_level_probs=level_probs, assessments=assessments)
+            after = native.suitability(db, profile, sim_job, job_level_probs=level_probs, assessments=assessments)
         except Exception:
+            log.exception("what-if suitability failed for profile %s", profile.id)
             continue
+        if before is not None and after is not None:
+            fit_before.append(before.score)
+            fit_after.append(after.score)
     avg_before = round(sum(fit_before) / len(fit_before), 1) if fit_before else None
     avg_after = round(sum(fit_after) / len(fit_after), 1) if fit_after else None
 
@@ -868,6 +901,7 @@ def simulate_posting_relaxation(
     # ---- human-readable effects ----
     is_baseline = (
         not drop_set
+        and not level_override
         and payload.experience_level is None
         and payload.is_remote is None
         and payload.salary_min is None
@@ -892,7 +926,7 @@ def simulate_posting_relaxation(
         direction = "rises" if avg_after > avg_before else "falls"
         plural = "" if len(fit_after) == 1 else "s"
         effects.append(
-            f"Average fit of your {len(fit_after)} scored applicant{plural} "
+            f"Average shortlist score of your {len(fit_after)} scored applicant{plural} "
             f"{direction} {avg_before} → {avg_after}."
         )
     if health_after.score != health_before.score:
@@ -904,19 +938,25 @@ def simulate_posting_relaxation(
     if payload.experience_level is not None and payload.experience_level != job.experience_level:
         effects.append(
             f"Experience level {_lvl_value(job.experience_level)} → "
-            f"{_lvl_value(payload.experience_level)}: the experience component "
-            "changes for every applicant."
+            f"{_lvl_value(payload.experience_level)}: changes the role type (entry vs experienced) "
+            "the shortlist model weighs career stage against."
+        )
+    if level_override:
+        effects.append(
+            "Required levels changed for " + ", ".join(on_posting[k] for k in level_override)
+            + ": each applicant's verified or experience-based level is compared against the new requirement."
         )
     if payload.is_remote is not None and payload.is_remote != job.is_remote:
         effects.append(
-            "Remote flag flips: the location component changes for every applicant."
+            "Remote flag flips: this changes who sees and applies to the job, not how "
+            "current applicants are scored (the shortlist model uses skills and career stage)."
         )
     if (payload.salary_min is not None or payload.salary_max is not None) and (
         eff_min != job.salary_min or eff_max != job.salary_max
     ):
         effects.append(
             f"Pay band changes to {eff_min} – {eff_max} {job.salary_currency}: "
-            "the salary component changes for every applicant."
+            "this changes who applies, not how current applicants are scored."
         )
     if not effects:
         effects.append(
@@ -989,6 +1029,7 @@ def duplicate_posting(
                 skill_id=js.skill_id,
                 is_required=js.is_required,
                 importance_weight=js.importance_weight,
+                required_proficiency=js.required_proficiency,
             )
         )
     db.commit()

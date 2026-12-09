@@ -1276,11 +1276,54 @@ def get_config(_: AdminDep, db: DbDep) -> dict[str, Any]:
             "kill_switch": "LLM_ENABLED=false",
         },
         "m4": {
+            "enabled": settings.personalization_enabled,
             "learning_rate": 0.15,
             "bounds": [0.5, 2.0],
             "shrinkage_k": 10,
         },
     }
+
+
+@router.get("/ranking-config")
+def get_ranking_config(_: AdminDep, db: DbDep) -> dict[str, Any]:
+    """External (Adzuna) ranking settings: multipliers on the learned
+    criteria (1.0 = as learned), plus what the models learned and where
+    their training data came from."""
+    from app.services.ranking import conjoint, external
+    from app.services.ranking import config as rconfig
+
+    learned = None
+    meta = external.served_meta()
+    if meta is not None:
+        learned = {
+            "model": meta.get("model"),
+            "version": meta.get("version"),
+            "importance_by_criterion": meta.get("importance_by_criterion"),
+            "strong_match_threshold": meta.get("strong_match_threshold"),
+            "test_metrics": meta.get("test_metrics"),
+        }
+    return {
+        "config": rconfig.get(db),
+        "defaults": rconfig.DEFAULT_CONFIG,
+        "fit_criteria": external.served_criteria(),
+        "preference_criteria": list(rconfig.PREFERENCE_CRITERIA),
+        "max_multiplier": rconfig.MAX_MULTIPLIER,
+        "criteria_ranker_available": external.available(),
+        "learned": learned,
+        "preference_model_provenance": conjoint.provenance(),
+    }
+
+
+@router.put("/ranking-config")
+def put_ranking_config(payload: dict[str, Any], admin: AdminDep, db: DbDep) -> dict[str, Any]:
+    """Save multipliers for the agreed criteria only (0-3; unknown keys rejected)."""
+    from app.services.ranking import config as rconfig
+
+    try:
+        saved = rconfig.set_config(db, payload, user_id=admin.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    return {"status": "saved", "config": saved}
 
 
 @router.put("/config")

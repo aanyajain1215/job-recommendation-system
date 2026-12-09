@@ -95,6 +95,35 @@ def test_parse_years():
     assert parse_years("") is None
 
 
+def test_parse_years_only_counts_experience():
+    # ages, company history and contract lengths are not experience requirements
+    assert parse_years("Must be 18 years of age or older.") is None
+    assert parse_years("must be 18 years or older and have 2 years of experience") == 2.0
+    assert parse_years("applicants 18 years old; 1 year of experience preferred") == 1.0
+    assert parse_years("Serving clients for 100 years") is None
+    assert parse_years("a 2 year contract position") is None
+    assert parse_years("over 300338 years of experience") is None
+    # common phrasings of a real requirement
+    assert parse_years("3-5 years of relevant professional experience in sales") == 3.0
+    assert parse_years("Minimum 4 years in a similar role") == 4.0
+    assert parse_years("Bachelor's degree and 2 years of related work experience") == 2.0
+    assert parse_years("3 yrs' exp in Java") == 3.0
+    assert parse_years("Experience: minimum 3 years") == 3.0
+    assert parse_years("10+ years of Python development experience") == 10.0
+    assert parse_years("5 years hands-on with AWS") == 5.0
+
+
+def test_ambiguous_skill_aliases_need_context():
+    from app.services.ingest.structure import extract_skills, load_surface_pairs
+
+    pairs = load_surface_pairs()
+    found = lambda t: {c.lower() for c, _ in extract_skills("", t, pairs)}  # noqa: E731
+    assert not found("Send your CV. Next steps: call at 5 PM. The rest of the team. Valid DL. 250 ml.") & {
+        "computer vision", "next.js", "product management", "rest apis", "deep learning", "machine learning"}
+    assert {"computer vision", "machine learning", "rest apis", "node.js", "typescript", "tensorflow", "next.js"} <= found(
+        "Built CV models and NLP pipelines; ML engineer; REST APIs with Node.js; TS; TF 2; Next.js")
+
+
 def test_map_seniority_keywords():
     assert map_seniority("Senior Backend Engineer").value == "senior"
     assert map_seniority("Junior Developer").value == "entry"

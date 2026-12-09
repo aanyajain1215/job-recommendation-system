@@ -18,8 +18,7 @@ from app.schemas.recommendation import (
     RecommendationEventOut,
     RecommendationFeedResponse,
 )
-from app.services import live_jobs, personalization
-from app.services.recommender import ContentRecommender, InsufficientProfileError, generate_candidates
+from app.services.ranking import feed as ranking_feed
 from app.services.skill_gap_view import annotate as annotate_skill_gaps, load_seeker_skills
 
 log = logging.getLogger(__name__)
@@ -33,17 +32,15 @@ def get_recommendation_feed(
     db: Annotated[Session, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> RecommendationFeedResponse:
-    """Personalized recommendation feed (plan §4, §23 Phase 1).
+    """AI Recommendations: strong matches only, native and Adzuna together.
 
-    Pipeline (deterministic core — the LLM never assigns scores or SQL):
-    1. Candidate generation — pgvector KNN ∪ Postgres FTS ∪ skill overlap,
-       fused with Reciprocal Rank Fusion (`generate_candidates`).
-    2. Deterministic 8-component scoring (`scoring.score_pair`).
-    3. Strategy re-rank (`rerank.rerank` — deterministic until M2 ships).
-    4. MMR diversity + per-family caps + one deterministic exploration slot.
-    5. §12 explanation contract per item.
-    6. Snapshot persistence for the offline evaluation loop (plan §3).
-    7. RecommendationEvent recording (SERVED) with exact recommendation_id.
+    Retrieval: native = pgvector KNN ∪ full-text ∪ skill overlap (RRF);
+    Adzuna = the profile's role query in each preferred-location country.
+    Ranking (learned models only, see app.services.ranking.feed):
+    native = P(recruiter shortlists you) from the recruiter conjoint on
+    verified / experience-based skill evidence (identical to the employer's
+    view); Adzuna = P(fit) from the criteria ranker x P(apply) from the
+    seeker conjoint. Served items are persisted for offline evaluation.
     """
     feed, profile = build_recommendation_feed(db, current_user, limit)
     _persist_served(db, profile, feed, limit)
@@ -53,7 +50,7 @@ def get_recommendation_feed(
 def build_recommendation_feed(
     db: Session, current_user: User, limit: int
 ) -> tuple[RecommendationFeedResponse, Profile]:
-    """Steps 1-5 of the feed (candidates -> M0-M4 ranking -> skill gaps).
+    """The feed (retrieval -> learned ranking -> strong matches -> skill gaps).
 
     Pure read path: nothing is logged here.  The HTTP feed persists what it
     served (snapshots + SERVED events feed offline eval and the bandit's
@@ -79,50 +76,7 @@ def build_recommendation_feed(
         db.commit()
         db.refresh(profile)
 
-    # 2. Hybrid candidate generation (KNN ∪ FTS ∪ skill → RRF), fully eager-loaded
-    candidates = generate_candidates(db, profile, limit)
-
-    # 2b. Live leg — real-time Adzuna results for the profile's own text.
-    try:
-        live_candidates = live_jobs.live_candidates(db, profile, limit)
-    except Exception:  # noqa: BLE001 - live leg is best-effort
-        log.exception("live candidate leg failed; serving platform-only feed")
-        live_candidates = []
-    if live_candidates:
-        candidates = list(candidates) + live_candidates
-
-    if not candidates:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No recommendation candidates available (no platform or live job results).",
-        )
-
-    # 3. Score → rerank → diversify → explain (M4 weights/affinities, §16)
-    weights, m4_note, _shrink = personalization.effective_weights(
-        db, profile.user_id
-    )
-    affinities = personalization.load_affinities(db, profile.id)
-    try:
-        feed = ContentRecommender.recommend_jobs(
-            profile=profile,
-            jobs=candidates,
-            limit=limit,
-            weights=weights,
-            affinities=affinities,
-            personalization_note=m4_note,
-        )
-    except InsufficientProfileError:
-        # Brand-new account with nothing to rank on: an honest, empty
-        # cold-start feed (the UI asks for skills/resume) instead of a 500.
-        return (
-            RecommendationFeedResponse(
-                items=[],
-                total=0,
-                profile_completeness_score=ContentRecommender.compute_profile_completeness(profile),
-                recommendation_type="cold_start",
-            ),
-            profile,
-        )
+    feed = ranking_feed.build(db, profile, limit)
     # Same skill-gap breakdown as search (incl. "learning" + transferable skills)
     annotate_skill_gaps(load_seeker_skills(db, current_user.id), [item.job for item in feed.items])
     return feed, profile

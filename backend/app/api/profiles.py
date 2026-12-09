@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_user
 from app.core.db import SessionLocal, get_db
-from app.models.enums import SkillSource
+from app.models.enums import SkillSource, WorkMode
 from app.models.job_family import JobFamily
 from app.models.profile import Profile
 from app.models.profile_entities import (
@@ -41,6 +41,8 @@ from app.schemas.profile import (
     ProjectUpdateRequest,
     ResumeResponse,
 )
+from app.services import experience_prior
+from app.services.skill_evidence import months_from_years, set_experience
 from app.services.skill_normalizer import resolve_skill
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
@@ -105,12 +107,8 @@ def _run_resume_parse(
             if skill.name.lower() in existing_skill_names:
                 continue  # don't overwrite manually curated proficiency
 
-            profile_skill = ProfileSkill(
-                profile_id=profile.id,
-                skill_id=skill.id,
-                years_of_experience=parsed_skill.years,
-                source=SkillSource.RESUME,
-            )
+            profile_skill = ProfileSkill(profile_id=profile.id, skill_id=skill.id, source=SkillSource.RESUME)
+            set_experience(profile_skill, months_from_years(parsed_skill.years))
             profile.skills.append(profile_skill)
             existing_skill_names.add(skill.name.lower())
 
@@ -123,6 +121,13 @@ def _run_resume_parse(
 
         if result.education:
             profile.education = [e.model_dump(exclude_none=True) for e in result.education]
+        # Eligibility auto-fill: a value the user set themselves is never replaced
+        if result.graduation_year is not None and profile.graduation_year_source != "user":
+            profile.graduation_year = result.graduation_year
+            profile.graduation_year_source = "resume"
+        if result.education_level is not None and profile.education_level_source != "user":
+            profile.education_level = result.education_level
+            profile.education_level_source = "resume"
 
         if result.work_experience:
             from app.services.experience import is_internship  # noqa: PLC0415
@@ -217,19 +222,41 @@ def _set_resume_status(
         db.close()
 
 
+def _career_stage(profile: Profile) -> str:
+    from app.services.criteria_features import career_stage  # noqa: PLC0415
+    from app.services.experience import summarize_profile  # noqa: PLC0415
+
+    years = profile.years_of_experience
+    if profile.work_experience or profile.experience_rows:
+        # dated work history wins: de-overlapped professional years (internships excluded)
+        years = summarize_profile(profile).professional_years
+    return career_stage(profile.graduation_year, years)
+
+
 def _format_profile_response(profile: Profile) -> ProfileDetailResponse:
+    from app.services.skill_evidence import experience_level  # noqa: PLC0415
+
     skills_list: list[ProfileSkillItem] = []
     if profile.skills:
         for ps in profile.skills:
+            months = ps.experience_months
+            if months is None and ps.years_of_experience is not None:  # rows written by an older release
+                months = months_from_years(ps.years_of_experience)
+            level = experience_level(months)
             skills_list.append(
                 ProfileSkillItem(
                     skill_name=ps.skill.name,
                     category=ps.skill.category,
-                    proficiency_level=ps.proficiency_level,
+                    experience_months=months,
                     years_of_experience=ps.years_of_experience,
-                    assessed_proficiency_level=getattr(ps, "assessed_proficiency_level", None),
-                    assessed_at=getattr(ps, "assessed_at", None),
-                    assessment_weaknesses=getattr(ps, "assessment_weaknesses", None),
+                    experience_level=level,
+                    proficiency_level=level,
+                    assessed_proficiency_level=ps.assessed_proficiency_level,
+                    verified_score=ps.verified_score,
+                    verified_assessment_id=ps.verified_assessment_id,
+                    assessed_at=ps.assessed_at,
+                    assessment_weaknesses=ps.assessment_weaknesses,
+                    source=ps.source.value if ps.source is not None else None,
                 )
             )
 
@@ -266,6 +293,14 @@ def _format_profile_response(profile: Profile) -> ProfileDetailResponse:
         ),
         target_roles=profile.target_roles,
         learning_skills=profile.learning_skills,
+        graduation_year=profile.graduation_year,
+        graduation_year_source=profile.graduation_year_source,
+        education_level=profile.education_level,
+        education_level_source=profile.education_level_source,
+        career_stage=_career_stage(profile),
+        experience_level_bands=experience_prior.bands(),
+        preferred_employment_types=profile.preferred_employment_types,
+        preferred_work_modes=profile.preferred_work_modes,
         education_rows=profile.education_rows or [],
         experience_rows=profile.experience_rows or [],
         project_rows=profile.project_rows or [],
@@ -397,6 +432,28 @@ def update_my_profile(
                     if fam is not None:
                         profile.target_job_family_id = fam.id
                         break
+    # ---- 0021: eligibility (a user edit pins the value against resume re-parses) ----
+    if payload.graduation_year is not None:
+        if payload.graduation_year == 0:
+            profile.graduation_year, profile.graduation_year_source = None, None
+        elif not 1950 <= payload.graduation_year <= 2100:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail="graduation_year must be between 1950 and 2100 (0 clears it).")
+        else:
+            profile.graduation_year, profile.graduation_year_source = payload.graduation_year, "user"
+    if payload.education_level is not None:
+        if payload.education_level == "":
+            profile.education_level, profile.education_level_source = None, None
+        else:
+            profile.education_level, profile.education_level_source = payload.education_level, "user"
+    if payload.preferred_employment_types is not None:
+        profile.preferred_employment_types = list(dict.fromkeys(payload.preferred_employment_types)) or None
+    if payload.preferred_work_modes is not None:
+        modes = list(dict.fromkeys(m.value for m in payload.preferred_work_modes))
+        profile.preferred_work_modes = modes or None
+        # older readers use the single column: keep it in step (one mode -> that mode)
+        profile.preferred_work_mode = WorkMode(modes[0]) if len(modes) == 1 else None
+
     if payload.learning_skills is not None:
         learning: list[str] = []
         for name in payload.learning_skills:
@@ -409,36 +466,30 @@ def update_my_profile(
         profile.learning_skills = learning[:25] or None
 
     if payload.skills is not None:
-        # Keep assessment results across a skill-list save: the assessed level
-        # belongs to the skill, not to the row being rewritten.
-        assessed = {
-            ps.skill_id: (ps.assessed_proficiency_level, ps.assessed_at, ps.assessment_weaknesses)
-            for ps in profile.skills
-            if getattr(ps, "assessed_proficiency_level", None) is not None
-        }
-        # Clear existing associations
-        profile.skills.clear()
-        db.flush()
-
+        # Update rows in place: verification results, the retest counter and
+        # where a skill came from belong to the skill, not to this save.
+        # Skills left out of the list are removed; new ones are added.
+        current = {ps.skill_id: ps for ps in profile.skills}
+        keep: set = set()
         for skill_item in payload.skills:
             if not skill_item.skill_name.strip():
                 continue
             # Normalizer cascade: exact → alias → fuzzy → new (plan §20)
             skill = resolve_skill(db, skill_item.skill_name, category=skill_item.category)
-            profile_skill = ProfileSkill(
-                profile_id=profile.id,
-                skill_id=skill.id,
-                proficiency_level=skill_item.proficiency_level,
-                years_of_experience=skill_item.years_of_experience,
-                source=SkillSource.MANUAL,
-            )
-            if skill.id in assessed:
-                (
-                    profile_skill.assessed_proficiency_level,
-                    profile_skill.assessed_at,
-                    profile_skill.assessment_weaknesses,
-                ) = assessed[skill.id]
-            profile.skills.append(profile_skill)
+            if skill.id in keep:
+                continue  # the same skill twice under different spellings
+            keep.add(skill.id)
+            months = skill_item.experience_months
+            if months is None and skill_item.years_of_experience is not None:
+                months = months_from_years(skill_item.years_of_experience)
+            row = current.get(skill.id)
+            if row is None:
+                row = ProfileSkill(profile_id=profile.id, skill_id=skill.id, source=SkillSource.MANUAL)
+                profile.skills.append(row)
+            set_experience(row, months)
+        for skill_id, row in current.items():
+            if skill_id not in keep:
+                profile.skills.remove(row)
 
     db.commit()
 

@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_user
+from app.core.config import get_settings
 from app.core.db import get_db
 from app.models.enums import FeedbackReason
 from app.models.feedback import Feedback
@@ -128,19 +129,22 @@ def create_feedback(
     )
     db.add(entry)
 
-    personalization_note = personalization.apply_feedback(
-        db, profile, job, payload.reason.value
-    )
+    if get_settings().personalization_enabled:
+        personalization_note = personalization.apply_feedback(
+            db, profile, job, payload.reason.value
+        )
+        # RL/bandit online update from explicit feedback (best-effort)
+        if get_settings().bandit_online_updates:
+            try:
+                from app.services import bandit
 
-    # RL/bandit online update from explicit feedback (best-effort)
-    try:
-        from app.services import bandit
-
-        reward = bandit.reward_for_reason(payload.reason.value)
-        if reward is not None:
-            bandit.apply_online_reward(db, profile.id, job.id, reward)
-    except Exception:
-        pass
+                reward = bandit.reward_for_reason(payload.reason.value)
+                if reward is not None:
+                    bandit.apply_online_reward(db, profile.id, job.id, reward)
+            except Exception:
+                pass
+    else:
+        personalization_note = "Thanks, your feedback is saved."
 
     db.commit()
     db.refresh(entry)

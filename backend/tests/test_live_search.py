@@ -2,8 +2,10 @@
 
 Covers the live-data conversion: keyword searches hit the provider at request
 time (no ingested corpus), live items arrive as transient externals
-(``adzuna-…`` ids, ``source: "adzuna"``, no DB FKs), filter-only views stay on
-platform rows, and the live leg never writes to the database.  The provider is
+(``adzuna-…`` ids, ``source: "adzuna"``, no DB FKs), filter-only searches go
+live too while platform-scoped views (a skill, a company) stay on platform
+rows, a provider failure is reported (never shown as "no jobs"), and the live
+leg never writes to the database.  The provider is
 monkeypatched per test — the shared conftest blocks the real one (quota and
 network are never touched by the suite).
 """
@@ -59,16 +61,7 @@ def fake_adzuna(monkeypatch):
     """Deterministic provider stub → (rows, count); records the queries asked."""
     calls: list[str] = []
 
-    def _fetch(
-        query,
-        page=1,
-        *,
-        results_per_page=25,
-        where=None,
-        sort_by=None,
-        full_time=None,
-        timeout=None,
-    ):
+    def _fetch(query, page=1, **kwargs):
         calls.append(query)
         return [
             _raw_row("111222333", "Quantum Widget Engineer"),
@@ -102,13 +95,52 @@ def test_keyword_search_merges_live_items(fake_adzuna):
     assert data["total"] >= 123
 
 
-def test_filter_only_view_stays_platform(fake_adzuna):
+def test_filter_only_search_goes_live(fake_adzuna):
     resp = client.get("/api/v1/jobs", params={"is_remote": "true", "page_size": 10})
     assert resp.status_code == 200, resp.text
     data = resp.json()
-    assert all(not j["id"].startswith("adzuna-") for j in data["items"])
+    assert fake_adzuna, "a filter-only search must query the live provider too"
+    assert data["live_status"] == "ok"
+    assert any(j["id"].startswith("adzuna-") for j in data["items"])
+
+
+def test_platform_scoped_view_stays_platform(fake_adzuna):
+    resp = client.get("/api/v1/jobs", params={"skill": "Python", "page_size": 10})
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
     assert all(j["source"] == "native" for j in data["items"])
-    assert fake_adzuna == [], "provider must not run for filter-only views"
+    assert fake_adzuna == [], "a skill-scoped platform view must not call the provider"
+    assert data["live_status"] == "skipped"
+
+
+def test_provider_failure_is_reported_not_hidden(monkeypatch):
+    def _down(*_a, **_k):
+        from app.services.ingest.fetch import ProviderUnavailable
+
+        raise ProviderUnavailable("circuit_open:api.adzuna.com")
+
+    monkeypatch.setattr(live_jobs, "fetch_adzuna_search", _down)
+    resp = client.get("/api/v1/jobs", params={"q": "engineer"})
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["live_status"] == "unavailable"
+    assert data["live_message"]
+
+
+def test_location_picks_country_and_currency(monkeypatch):
+    seen: list[dict] = []
+
+    def _fetch(query, page=1, **kwargs):
+        seen.append(kwargs)
+        row = _raw_row("777000111", "Data Engineer")
+        row.update(currency="GBP", country="gb", url="https://www.adzuna.co.uk/details/777000111")
+        return [row], 1
+
+    monkeypatch.setattr(live_jobs, "fetch_adzuna_search", _fetch)
+    result = live_jobs.search_postings("data engineer", location="London, UK")
+    assert seen and seen[0]["country"] == "gb" and seen[0]["where"] == "London"
+    assert result.status == "ok" and result.country == "gb"
+    assert result.postings[0]["currency"] == "GBP"
 
 
 def test_live_search_persists_nothing(fake_adzuna):
@@ -188,59 +220,76 @@ def _delete_user(user_id) -> None:
         db.commit()
 
 
-def test_feed_serves_live_candidates(monkeypatch):
-    """Feed merges transient live candidates — and snapshots only DB rows.
+def test_feed_serves_strong_live_matches_only(monkeypatch):
+    """The feed ranks live postings with the external ranker and keeps strong
+    matches only; live items stay transient (no FKs, never snapshotted)."""
+    from app.services.ranking import external, feed as ranking_feed
 
-    Regression guard: a live item once crashed the feed (transient company
-    poisoned CompanySummary) and would also break snapshot persistence
-    (``UUID("adzuna-…")``); the endpoint must serve both kinds at 200.
-    """
     account = _register_seeker()
     try:
         put = client.put(
             "/api/v1/profiles/me",
             headers=account["headers"],
-            json={"headline": "Backend engineer", "bio": "Python and FastAPI developer"},
+            json={
+                "headline": "Backend engineer",
+                "bio": "Python and FastAPI developer",
+                "skills": [{"skill_name": "Python", "experience_months": 24}],
+            },
         )
         assert put.status_code in (200, 201), put.text
 
-        posting = {
-            "external_id": "999888777",
-            "title": "Live Feed Role",
-            "description": "A live role serving Python services and React frontends every day.",
-            "company": "FeedCo",
-            "location": "Remote",
-            "is_remote": True,
-            "salary_min": None,
-            "salary_max": None,
-            "currency": "USD",
-            "url": "https://www.adzuna.in/details/999888777",
-            "created_at": datetime.now(timezone.utc),
-            "employment_type": EmploymentType.FULL_TIME,
-            "experience_level": ExperienceLevel.MID,
-            "skills": [("python", True)],
-            "family": None,
-        }
+        def posting(ext_id: str, title: str) -> dict:
+            return {
+                "external_id": ext_id,
+                "title": title,
+                "description": "A live role serving Python services and React frontends every day.",
+                "company": "FeedCo",
+                "location": "Remote",
+                "is_remote": True,
+                "salary_min": None,
+                "salary_max": None,
+                "currency": "USD",
+                "url": f"https://www.adzuna.in/details/{ext_id}",
+                "created_at": datetime.now(timezone.utc),
+                "employment_type": EmploymentType.FULL_TIME,
+                "experience_level": ExperienceLevel.MID,
+                "skills": [("python", True)],
+                "family": None,
+            }
 
-        def _fake_live(db, profile, limit):
-            with SessionLocal() as session:
-                return [live_jobs.transient_job(session, posting)]
+        strong, weak = posting("999888777", "Strong Live Role"), posting("999888778", "Weak Live Role")
+        monkeypatch.setattr(ranking_feed, "live_postings", lambda profile: ([strong, weak], "ok", None))
+        monkeypatch.setattr(external, "available", lambda: True)
 
-        monkeypatch.setattr(live_jobs, "live_candidates", _fake_live)
+        def _rank(db, profile, postings):
+            return [
+                external.ExternalScore(0, 0.81, 0.7, 56.7, True, {"skills": 1.2}, {}, 0.6, ["python"], []),
+                external.ExternalScore(1, 0.20, 0.7, 14.0, False, {"skills": -0.8}, {}, 0.2, [], ["react"]),
+            ]
 
-        feed = client.get(
-            "/api/v1/recommendations",
-            params={"limit": 10},
-            headers=account["headers"],
-        )
-        assert feed.status_code == 200, feed.text
+        monkeypatch.setattr(external, "rank_external", _rank)
 
-        items = feed.json()["items"]
-        live = [i for i in items if i["job"]["id"].startswith("adzuna-")]
-        assert live, "feed must include live candidates"
-        assert live[0]["job"]["source"] == "adzuna"
-        assert live[0]["job"]["company_id"] is None
-        # Platform items (any) coexist in the same scored feed.
-        assert any(not i["job"]["id"].startswith("adzuna-") for i in items)
+        resp = client.get("/api/v1/recommendations", params={"limit": 10}, headers=account["headers"])
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        live = [i for i in body["items"] if i["job"]["id"].startswith("adzuna-")]
+        assert [i["job"]["title"] for i in live] == ["Strong Live Role"], "only strong matches are served"
+        item = live[0]
+        assert item["source_group"] == "adzuna"
+        assert item["job"]["company_id"] is None
+        assert item["ranking"]["p_fit"] == 0.81
+        assert item["match_tier"] == "strong"
+        assert body["external_count"] == 1
+    finally:
+        _delete_user(account["id"])
+
+
+def test_feed_without_skills_or_resume_is_cold_start():
+    account = _register_seeker()
+    try:
+        resp = client.get("/api/v1/recommendations", headers=account["headers"])
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["recommendation_type"] == "cold_start" and body["items"] == []
     finally:
         _delete_user(account["id"])

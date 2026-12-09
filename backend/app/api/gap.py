@@ -81,6 +81,12 @@ class GapResponse(BaseModel):
     # and experience (de-overlapped professional + internship credit) vs seniority
     proficiency_gaps: list[dict[str, Any]] = []
     experience: dict[str, Any] | None = None
+    # native jobs: the recruiter-model breakdown (verified / unverified /
+    # missing skills); match_score is then 100 x P(shortlist), the number the
+    # employer sees for this candidate
+    suitability: dict[str, Any] | None = None
+    # external (Adzuna) jobs: the criteria-fit x preference score the feed uses
+    external_ranking: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -93,10 +99,9 @@ def get_job_gap(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> GapResponse:
-    """Four-class skill gap for one job (plan §8).
-
-    Uses the exact ComponentInputs the recommendation scorer consumed, so
-    `gap_score` equals the card's skill-match score by construction.
+    """Four-class skill gap for one job (plan §8), plus — for jobs posted
+    on the platform — the shortlist score from the recruiter model, so the
+    match shown here equals the feed card and the employer's talent list.
     """
     profile = load_profile(db, current_user.id)
     job = load_job(db, job_id)
@@ -107,6 +112,27 @@ def get_job_gap(
     gap = compare(inputs, graph=fetch_graph(db))
 
     final = score_pair(inputs).final
+    suitability = None
+    external_ranking = None
+    if (getattr(job, "source", None) or "native") != "native":
+        from app.services.ranking import external
+
+        if external.available():
+            e = external.rank_external(db, profile, [external.posting_from_job(job)])[0]
+            final = e.match
+            external_ranking = e.as_dict()
+    else:
+        from app.services import job_level
+        from app.services.ranking import native
+
+        level_probs = None
+        if any(js.required_proficiency is None for js in (job.skills or [])):
+            level_probs = job_level.predict_one(job.title, job.description or "")
+        s = native.suitability(db, profile, job, job_level_probs=level_probs,
+                               assessments=native.load_assessments(db, [profile]))
+        if s is not None:
+            final = s.score
+            suitability = s.as_dict()
 
     return GapResponse(
         job_id=job.id,
@@ -121,4 +147,6 @@ def get_job_gap(
         reasons=gap.reasons,
         proficiency_gaps=proficiency_gaps(profile, [r.name for r in inputs.job_skills], job.experience_level),
         experience=experience_gap(profile, job.experience_level),
+        suitability=suitability,
+        external_ranking=external_ranking,
     )

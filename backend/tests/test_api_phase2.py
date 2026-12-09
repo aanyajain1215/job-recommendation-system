@@ -291,54 +291,12 @@ class TestCareersDiscoverApi:
 
 
 class TestSimulateApi:
+    """The seeker What-If simulator was removed (the employer posting What-If
+    stays); its endpoints are gone and stored runs are kept, not deleted."""
 
-    def test_simulate_response_and_history_without_profile_writes(self, seeker):
-        """POST scores a shadow profile, persists the run, never the profile."""
-        with SessionLocal() as db:
-            profile = db.scalar(select(Profile).where(Profile.user_id == UUID(seeker["id"])))
-            profile_id = profile.id
-            skills_before = len(list(profile.skills))
+    def test_seeker_simulator_endpoints_are_removed(self, seeker):
+        resp = client.post("/api/v1/simulate", headers=seeker["headers"],
+                           json={"add_skills": [{"name": "Docker", "level": "intermediate", "years": 1}]})
+        assert resp.status_code in (404, 405)
+        assert client.get("/api/v1/simulations?limit=5", headers=seeker["headers"]).status_code in (404, 405)
 
-        resp = client.post(
-            "/api/v1/simulate",
-            headers=seeker["headers"],
-            json={
-                "add_skills": [
-                    {"name": "Docker", "level": "intermediate", "years": 1},
-                    {"name": "Kubernetes", "level": "beginner", "years": 0},
-                ],
-                "expected_salary": {"min": 90000, "max": 130000, "currency": "USD"},
-                "work_mode": "remote",
-            },
-        )
-        assert resp.status_code == 200, resp.text
-        data = resp.json()
-        assert data["id"], "the run must be persisted"
-
-        result = data["result_delta"]
-        assert "mean_score" in result["before"] and "band_counts" in result["before"]
-        assert "mean_score" in result["after"] and "band_counts" in result["after"]
-        assert isinstance(result["deltas"], list)
-        assert "mutation" in result
-        # target_job_id is an input routing detail, not part of the mutation.
-        assert "target_job_id" not in data["mutation"]
-
-        # Plan §10 invariant at the API boundary: profile rows untouched.
-        with SessionLocal() as db:
-            profile = db.get(Profile, profile_id)
-            assert len(list(profile.skills)) == skills_before
-
-        history = client.get("/api/v1/simulations?limit=5", headers=seeker["headers"])
-        assert history.status_code == 200
-        body = history.json()
-        assert body["total"] >= 1
-        assert any(item["id"] == data["id"] for item in body["items"])
-
-    def test_simulate_rejects_empty_garbage_shape(self, seeker):
-        """Malformed mutations are rejected by the request schema."""
-        resp = client.post(
-            "/api/v1/simulate",
-            headers=seeker["headers"],
-            json={"add_skills": [{"name": ""}]},
-        )
-        assert resp.status_code == 422

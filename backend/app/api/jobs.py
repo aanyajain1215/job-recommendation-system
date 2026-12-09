@@ -39,15 +39,6 @@ router = APIRouter(tags=["jobs"])
 # drag thousands of rows into memory.
 _MERGE_PLATFORM_CAP = 500
 
-# Unfiltered browse fills from this live query so the catalog page shows
-# real-time openings instead of (an empty or fixed) pre-loaded corpus.
-_DEFAULT_BROWSE_QUERY = "software engineer"
-# Live results carry no server-side experience filter (Adzuna has none), so when a
-# level is requested we read up to this many 50-row pages and filter ourselves.
-_LEVEL_FILTER_MAX_PAGES = 3
-_LEVEL_FILTER_PAGE_SIZE = 50
-
-
 def _clean_live_query(text: str) -> str:
     """Drop filler words ("jobs", "for", "freshers", ...) before sending to Adzuna,
     which ANDs every word: "full stack jobs for freshers" would otherwise only
@@ -58,44 +49,6 @@ def _clean_live_query(text: str) -> str:
         if "".join(ch for ch in tok.lower() if ch.isalnum()) not in nl_search._KEYWORD_FILLER
     ]
     return " ".join(kept).strip() or (text or "").strip()
-
-
-def _collect_live_by_level(
-    live_query: str,
-    live_location: str | None,
-    sort_by: str,
-    level: ExperienceLevel,
-    need: int,
-) -> list[dict]:
-    """Live postings whose detected experience level == `level`, up to `need`.
-
-    For entry level the query is first tried with "fresher" (how Indian
-    listings say it), then without; results are de-duplicated."""
-    queries = [live_query]
-    if level == ExperienceLevel.ENTRY:
-        queries = [f"{live_query} fresher".strip(), live_query]
-    want = level.value
-    out: list[dict] = []
-    seen: set = set()
-    for text in queries:
-        for page_no in range(1, _LEVEL_FILTER_MAX_PAGES + 1):
-            rows, _total = live_jobs.search_postings(
-                text, location=live_location, page=page_no,
-                page_size=_LEVEL_FILTER_PAGE_SIZE, sort_by=sort_by,
-            )
-            for row in rows:
-                key = row.get("external_id") or (row.get("title"), row.get("company"))
-                if key in seen:
-                    continue
-                seen.add(key)
-                lvl = row.get("experience_level")
-                if getattr(lvl, "value", lvl) == want:
-                    out.append(row)
-            if len(out) >= need or len(rows) < _LEVEL_FILTER_PAGE_SIZE:
-                break
-        if len(out) >= need:
-            break
-    return out
 
 
 def ensure_not_moderation_locked(job, user, new_status) -> None:
@@ -130,6 +83,7 @@ def _format_job_response(
                     category=js.skill.category,
                     is_required=js.is_required,
                     importance_weight=js.importance_weight,
+                    required_proficiency=js.required_proficiency,
                 )
             )
 
@@ -167,72 +121,48 @@ def _paginate_merged(
     platform_items: list[JobDetailResponse],
     *,
     live_query: str,
-    live_location: str | None,
+    live_filters: "live_jobs.LiveFilters",
     sort_by: str,
     offset: int,
     page_size: int,
-    experience_level: ExperienceLevel | None = None,
-) -> tuple[list[JobDetailResponse], int]:
+) -> tuple[list[JobDetailResponse], int, str, str | None]:
     """One offset-paginated window over platform matches + live Adzuna results.
 
     Platform postings come first (they are applyable/tracked on this site),
-    live results fill the rest — fetched page-by-page from Adzuna at request
-    time.  Provider failures degrade to platform-only (search_postings
-    returns ([], 0)).  Dedupe is title+company against the platform window
-    and within the live slice; `total` keeps Adzuna's own count, so it can
-    run slightly high when dedupe drops a duplicate.
+    live results fill the rest. Every filter is applied to both legs (the live
+    leg sends what Adzuna supports and filters the rest itself). Returns
+    (items, total, live_status, live_message): a provider failure is reported,
+    not shown as "no jobs". Dedupe is title+company against the platform window
+    and within the live slice.
     """
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
     p_count = len(platform_items)
     live_total = 0
     live_slice: list[JobDetailResponse] = []
-
-    if experience_level is not None:
-        # Filtered live leg: Adzuna cannot filter by experience, so collect
-        # enough matching postings ourselves (bounded page reads), then window.
-        need = max(0, offset + page_size - p_count)
-        platform_keys = {
-            f"{(p.title or '').strip().lower()}|{(p.company.name or '').strip().lower()}"
-            for p in platform_items
-        }
-        matched: list[JobDetailResponse] = []
-        seen_keys: set[str] = set()
-        if need > 0:
-            for row in _collect_live_by_level(live_query, live_location, sort_by, experience_level, need):
-                item = live_jobs.to_response(row)
-                key = f"{item.title.strip().lower()}|{item.company.name.strip().lower()}"
-                if key in seen_keys or key in platform_keys:
-                    continue
-                seen_keys.add(key)
-                matched.append(item)
-        start = max(0, offset - p_count)
-        window = platform_items[offset : offset + page_size]
-        return window + matched[start:need], p_count + len(matched)
+    live_status, live_message = "skipped", None
 
     start = max(0, offset - p_count)
     end = offset + page_size - p_count
     if end > 0:
         first_page = start // page_size + 1
         last_page = (end - 1) // page_size + 1
-        pages: dict[int, list[dict]] = {}
-        for page_no in range(first_page, last_page + 1):
-            rows, total = live_jobs.search_postings(
-                live_query,
-                location=live_location,
-                page=page_no,
-                page_size=page_size,
-                sort_by=sort_by,
-            )
-            if page_no == first_page:
-                live_total = total
-            pages[page_no] = rows
-
+        page_numbers = list(range(first_page, last_page + 1))
+        with ThreadPoolExecutor(max_workers=len(page_numbers)) as pool:
+            results = dict(zip(page_numbers, pool.map(
+                lambda n: live_jobs.search_postings(
+                    live_query, page=n, page_size=page_size, sort_by=sort_by, filters=live_filters),
+                page_numbers,
+            )))
+        first = results[first_page]
+        live_total, live_status, live_message = first.total, first.status, first.message
         platform_keys = {
             f"{(p.title or '').strip().lower()}|{(p.company.name or '').strip().lower()}"
             for p in platform_items
         }
         seen: set[str] = set()
         for index in range(start, end):
-            rows = pages.get(index // page_size + 1) or []
+            rows = results[index // page_size + 1].postings
             within = index % page_size
             if within >= len(rows):
                 continue
@@ -244,7 +174,7 @@ def _paginate_merged(
             live_slice.append(item)
 
     window = platform_items[offset : offset + page_size]
-    return window + live_slice, p_count + live_total
+    return window + live_slice, p_count + live_total, live_status, live_message
 
 
 @router.post("/jobs", response_model=JobDetailResponse, status_code=status.HTTP_201_CREATED)
@@ -327,6 +257,7 @@ def create_job(
                 skill_id=skill.id,
                 is_required=s_input.is_required,
                 importance_weight=s_input.importance_weight,
+                required_proficiency=s_input.required_proficiency,
             )
             new_job.skills.append(job_skill)
 
@@ -497,11 +428,11 @@ def list_jobs(
 
     offset = (page - 1) * page_size
 
-    # Live leg: keyword queries always hit Adzuna at request time; a pure
-    # browse (no filters at all) fills with a default live query so the
-    # catalog is never a fixed pre-loaded corpus.  Filter-only views stay on
-    # the platform's own rows — the live provider only takes what+where+sort,
-    # so letting it through would silently ignore precise filters.
+    # Live leg (search-first): runs for a keyword OR any job filter, with every
+    # filter applied (location -> Adzuna country + where; job type and salary
+    # sent to Adzuna; level / remote / internship filtered here). Scoped
+    # listings (one company / industry / family / skill list) are platform-only:
+    # Adzuna cannot express them. No query and no filter = no live call.
     has_filters = any(
         [
             location,
@@ -518,11 +449,23 @@ def list_jobs(
             min_salary,
         ]
     )
-    live_query = (_clean_live_query(query_text) if query_text else None) or (
-        None if has_filters else _DEFAULT_BROWSE_QUERY
+    platform_scoped = any([company_id, company, industry, family, skills, skill])
+    live_query = _clean_live_query(query_text) if query_text else ""
+    run_live = bool(live_query or has_filters) and not platform_scoped
+    live_status, live_message = "skipped", None
+    if work_mode is not None:
+        remote_filter: bool | None = work_mode == WorkMode.REMOTE
+    else:
+        remote_filter = is_remote
+    live_filters = live_jobs.LiveFilters(
+        location=location.strip() if location else None,
+        employment_type=employment_type.value if employment_type else None,
+        remote=remote_filter,
+        min_salary=min_salary or None,
+        experience_level=experience_level.value if experience_level else None,
     )
 
-    if live_query:
+    if run_live:
         if rank_column is not None and snippet_column is not None:
             platform_rows = db.execute(
                 query.add_columns(rank_column, snippet_column).limit(_MERGE_PLATFORM_CAP)
@@ -538,17 +481,16 @@ def list_jobs(
         else:
             platform_rows = db.scalars(query.limit(_MERGE_PLATFORM_CAP)).all()
             platform_items = [_format_job_response(j) for j in platform_rows]
-        items, total = _paginate_merged(
+        items, total, live_status, live_message = _paginate_merged(
             platform_items,
             live_query=live_query,
-            live_location=location,
+            live_filters=live_filters,
             sort_by=sort_by,
             offset=offset,
             page_size=page_size,
-            experience_level=experience_level,
         )
     else:
-        # Filter-only view: platform postings only.
+        # Platform-scoped listing (or nothing to search for): platform postings only.
         count_query = select(func.count()).select_from(query.subquery())
         total = db.scalar(count_query) or 0
         query = query.offset(offset).limit(page_size)
@@ -564,6 +506,8 @@ def list_jobs(
         page=page,
         page_size=page_size,
         total_pages=total_pages,
+        live_status=live_status,
+        live_message=live_message,
     )
 
 
@@ -626,15 +570,22 @@ def nl_search_jobs(
         or q.strip()
     )
     offset = (page - 1) * page_size
+    live_status, live_message = "skipped", None
     if live_query:
-        items, total = _paginate_merged(
+        nl_live_filters = live_jobs.LiveFilters(
+            location=filters.location,
+            employment_type=filters.employment_type.value if filters.employment_type else None,
+            remote=True if filters.remote_only else None,
+            min_salary=filters.min_salary,
+            experience_level=filters.experience_level.value if filters.experience_level else None,
+        )
+        items, total, live_status, live_message = _paginate_merged(
             platform_items,
             live_query=live_query,
-            live_location=filters.location,
+            live_filters=nl_live_filters,
             sort_by="relevance",
             offset=offset,
             page_size=page_size,
-            experience_level=filters.experience_level,
         )
     else:
         total = len(platform_items)
@@ -645,6 +596,8 @@ def nl_search_jobs(
     return JobNlResponse(
         items=items,
         total=total,
+        live_status=live_status,
+        live_message=live_message,
         mode=mode,
         parsed_filters=nl_search.parsed_filters_dict(filters),
         q=q,
@@ -779,6 +732,7 @@ def update_job(
                 skill_id=skill.id,
                 is_required=s_input.is_required,
                 importance_weight=s_input.importance_weight,
+                required_proficiency=s_input.required_proficiency,
             )
             job.skills.append(job_skill)
 

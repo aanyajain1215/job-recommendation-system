@@ -21,7 +21,6 @@ from app.api.roadmap import actions_router as roadmap_actions_router
 from app.api.roadmap import router as roadmap_router
 from app.api.search import router as search_router
 from app.api.skills import router as skills_router
-from app.api.simulate import router as simulate_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
@@ -36,7 +35,6 @@ api_router.include_router(applications_router)
 api_router.include_router(gap_router)
 api_router.include_router(roadmap_router)
 api_router.include_router(roadmap_actions_router)
-api_router.include_router(simulate_router)
 api_router.include_router(careers_router)
 # ---- Phase 4 (plan §18): feedback, preferences, NL search, resume/project ----
 api_router.include_router(feedback_router)

@@ -2,6 +2,8 @@
 
 The LLM is a scripted fake (MCQ writer + solver), so the fixed level, MCQ
 grading, answer-key secrecy and persistence are tested deterministically.
+Scoring uses the 5-of-8 pass mark (fitted IRT parameters are switched off
+here so outcomes do not depend on which artifacts exist).
 """
 
 from __future__ import annotations
@@ -46,7 +48,8 @@ class FakeLLM:
     def complete_json(self, schema, prompt, **_kw):
         if schema is svc.GeneratedMCQ:
             self.question_calls += 1
-            level = next(lbl for lbl in ("beginner", "intermediate", "advanced") if f"Level: {lbl}" in prompt)
+            level = next(lbl for lbl in ("beginner", "intermediate", "advanced", "expert")
+                         if f"Level: {lbl}" in prompt)
             return svc.GeneratedMCQ(
                 question=f"[{level}] What does a list comprehension do? (q{self.question_calls})",
                 options=[RIGHT, *WRONG],
@@ -67,6 +70,8 @@ class FakeLLM:
 def fake_llm(monkeypatch):
     fake = FakeLLM()
     monkeypatch.setattr(provider_mod, "get_provider", lambda: fake)
+    # pass-mark scoring: deterministic whatever IRT artifact is on disk
+    monkeypatch.setattr(svc.irt, "load_params", lambda *a, **k: None)
     return fake
 
 
@@ -79,8 +84,9 @@ def seeker():
     h = {"Authorization": f"Bearer {body['access_token']}"}
     r = client.put("/api/v1/profiles/me", headers=h, json={
         "skills": [
-            {"skill_name": "Python", "proficiency_level": "intermediate", "years_of_experience": 2},
-            {"skill_name": "SQL", "proficiency_level": "advanced", "years_of_experience": 3},
+            {"skill_name": "Python", "experience_months": 24},
+            {"skill_name": "SQL", "experience_months": 36},
+            {"skill_name": "Go"},                                   # experience not set
         ],
         "work_experience": [
             {"title": "Backend Developer", "company": "A", "start_date": "2022-01", "end_date": "2023-12",
@@ -153,16 +159,32 @@ def _run_test(h, aid, answers):
     return step
 
 
-def test_mcq_stays_at_claimed_level_and_persists_separately(seeker, fake_llm):
-    h = seeker["headers"]
-    r = client.post("/api/v1/assessments", headers=h, json={"skill": "python"})
+def _start(h, skill, level=None):
+    r = client.post("/api/v1/assessments", headers=h, json={"skill": skill, **({"level": level} if level else {})})
     assert r.status_code == 200, r.text
-    first = r.json()
+    return r.json()
+
+
+def _skill(h, name):
+    prof = client.get("/api/v1/profiles/me", headers=h).json()
+    return next(s for s in prof["skills"] if s["skill_name"].lower() == name.lower())
+
+
+def test_first_test_at_experience_level_and_result_stored_separately(seeker, fake_llm):
+    h = seeker["headers"]
+    py = _skill(h, "python")
+    # level comes from experience, not a hand-picked claim
+    assert py["experience_months"] == 24 and py["experience_level"] == "intermediate"
+    assert py["assessed_proficiency_level"] is None and py["verified_score"] is None
+    go = _skill(h, "go")
+    assert go["experience_months"] is None and go["experience_level"] is None   # "Experience not set"
+
+    first = _start(h, "python")
     assert first["difficulty"] == "intermediate" and first["level"] == "intermediate"
+    assert first["total_questions"] == 8 and first["pass_mark"] == 5
     assert first["question_type"] == "basics" and sorted(first["options"]) == sorted([RIGHT, *WRONG])
-    # the user is told up front that the test is at their claimed level
-    assert first["test_kind"] == "claimed" and first["upgraded_from"] is None
-    assert first["level_note"] == "This test is at Intermediate level, the level you claimed for Python."
+    assert first["test_kind"] == "first" and first["upgraded_from"] is None
+    assert first["level_note"] == "This test is at Intermediate level. Python is not verified yet."
     # the answer key never reaches the client before the question is answered
     assert not {"correct_index", "answer", "last_answer", "explanation"} & set(first)
     aid = first["assessment_id"]
@@ -170,68 +192,89 @@ def test_mcq_stays_at_claimed_level_and_persists_separately(seeker, fake_llm):
     letter = "ABCD"[first["options"].index(RIGHT)]
     step = _run_test(h, aid, [f"option {letter.lower()}"])
     assert step["last_correct"] is True and step["last_answer"] == letter
-    # a correct answer does not change the level; the planned mix continues
+    # every question stays at the tested level; the planned type mix continues
     assert step["difficulty"] == "intermediate" and step["question_type"] == "output"
     wrong_letter = "ABCD"[step["options"].index(WRONG[0])]
     step = _run_test(h, aid, [wrong_letter])
     assert step["last_correct"] is False and step["last_score"] == 0.0
     assert step["last_answer_text"] == RIGHT and step["question_type"] == "tricky"
-    final = _run_test(h, aid, [RIGHT, RIGHT, RIGHT])   # 4/5 correct
-    assert final["status"] == "completed" and final["passed"] is True and final["correct_count"] == 4
+    final = _run_test(h, aid, [RIGHT] * 6)   # 7/8 correct
+    assert final["status"] == "completed" and final["passed"] is True and final["correct_count"] == 7
     assert [q["type"] for q in final["per_question"]] == list(svc.QUESTION_PLAN)
     assert {q["difficulty"] for q in final["per_question"]} == {"intermediate"}
     assert final["per_question"][1]["chosen"] == wrong_letter and final["per_question"][1]["correct"] is False
     assert final["assessed_level"] == "intermediate" and final["claimed_level"] == "intermediate"
+    assert final["scoring_method"] == "pass_mark" and final["proficiency_score"] == pytest.approx(87.5)
     assert final["upgrade_to"] == "advanced"
-    assert final["level_change"] == "same" and "matching your claimed level" in final["outcome_note"]
+    assert final["level_change"] == "new" and final["outcome_note"] == "Verified at Intermediate."
     assert final["weaknesses"] == ["Comprehension semantics"]   # topic of the missed question
 
+    py = _skill(h, "python")
+    # experience level and verified level are separate fields; the score is stored with the result
+    assert py["experience_level"] == "intermediate" and py["assessed_proficiency_level"] == "intermediate"
+    assert py["verified_score"] == pytest.approx(87.5) and py["verified_assessment_id"] == aid
     prof = client.get("/api/v1/profiles/me", headers=h).json()
-    py = next(s for s in prof["skills"] if s["skill_name"].lower() == "python")
-    assert py["proficiency_level"] == "intermediate" and py["assessed_proficiency_level"] == "intermediate"
     assert prof["experience_summary"]["internship_years"] == 0.5
 
-    # saving the skill list again keeps the assessed level
-    skills = [{k: s[k] for k in ("skill_name", "proficiency_level", "years_of_experience")} for s in prof["skills"]]
-    client.put("/api/v1/profiles/me", headers=h, json={"skills": skills})
-    prof = client.get("/api/v1/profiles/me", headers=h).json()
-    assert next(s for s in prof["skills"] if s["skill_name"].lower() == "python")["assessed_proficiency_level"] == "intermediate"
+    # editing experience keeps the verified result
+    skills = [{"skill_name": s["skill_name"], "experience_months": s["experience_months"]} for s in prof["skills"]]
+    next(s for s in skills if s["skill_name"].lower() == "python")["experience_months"] = 40
+    assert client.put("/api/v1/profiles/me", headers=h, json={"skills": skills}).status_code == 200
+    py = _skill(h, "python")
+    assert py["experience_level"] == "advanced" and py["assessed_proficiency_level"] == "intermediate"
+    assert py["verified_score"] == pytest.approx(87.5)
 
     assert client.post(f"/api/v1/assessments/{aid}/answer", headers=h, json={"answer": "A"}).status_code == 409
 
 
-def test_upgrade_offer_and_failed_upgrade_keeps_level(seeker, fake_llm, monkeypatch):
+def test_failed_upgrade_keeps_level_and_two_strikes_update_it(seeker, fake_llm, monkeypatch):
     from app.core.config import get_settings
 
-    # four whole tests in a few seconds would trip the per-user AI rate limit (20/min)
+    # several whole tests in a few seconds would trip the per-user AI rate limit (20/min)
     monkeypatch.setattr(get_settings(), "rate_limit_llm_per_minute", 0)
     h = seeker["headers"]
-    aid = client.post("/api/v1/assessments", headers=h, json={"skill": "Python"}).json()["assessment_id"]
-    final = _run_test(h, aid, [RIGHT] * 5)
+    final = _run_test(h, _start(h, "Python")["assessment_id"], [RIGHT] * 8)
     assert final["assessed_level"] == "intermediate" and final["upgrade_to"] == "advanced"
 
-    up = client.post("/api/v1/assessments", headers=h, json={"skill": "Python", "level": "advanced"}).json()
+    # upgrade test: failing it never lowers the verified level
+    up = _start(h, "Python", "advanced")
     assert up["level"] == "advanced" and up["difficulty"] == "advanced"
-    # the upgraded test says it is an upgrade, and from which level to which
     assert up["test_kind"] == "upgrade" and up["upgraded_from"] == "Intermediate"
-    assert up["level_note"].startswith("Upgraded test: moving up from Intermediate to Advanced.")
-    final = _run_test(h, up["assessment_id"], [WRONG[1]] * 5)
+    assert up["level_note"].startswith("Upgrade test: moving up from Intermediate to Advanced.")
+    final = _run_test(h, up["assessment_id"], [WRONG[1]] * 8)
     assert final["passed"] is False and final["upgrade_to"] is None and final["correct_count"] == 0
-    assert final["assessed_level"] == "intermediate"   # failed upgrade does not undo the earlier pass
-    assert final["level_change"] == "same" and final["outcome_note"] == "Your verified Python level stays Intermediate."
+    assert final["assessed_level"] == "intermediate" and final["level_change"] == "kept"
+    assert final["outcome_note"].startswith("Not passed at Advanced. Your verified Python level stays Intermediate")
+    # the latest result counts: its score is what the profile shows
+    assert _skill(h, "python")["verified_score"] == pytest.approx(0.0)
 
-    # failing a normal test verifies one level below the claim; 3/5 is a pass but no upgrade offer
-    aid = client.post("/api/v1/assessments", headers=h, json={"skill": "SQL"}).json()["assessment_id"]
-    final = _run_test(h, aid, [WRONG[0]] * 5)
-    assert final["assessed_level"] == "intermediate" and final["level_change"] == "down"
-    assert final["outcome_note"] == "Verified at Intermediate, one level below your claimed Advanced."
-    start = client.post("/api/v1/assessments", headers=h, json={"skill": "SQL"}).json()
-    assert start["test_kind"] == "claimed" and "Your current verified level is Intermediate." in start["level_note"]
-    final = _run_test(h, start["assessment_id"], [RIGHT, RIGHT, RIGHT, WRONG[0], WRONG[0]])
-    assert final["assessed_level"] == "advanced" and final["upgrade_to"] is None   # already advanced
-    assert final["level_change"] == "up"
-    assert final["outcome_note"] == "Level upgraded: your verified SQL level went from Intermediate to Advanced."
+    # re-verify defaults to the verified level; first failure only warns
+    again = _start(h, "Python")
+    assert again["test_kind"] == "reverify" and again["level"] == "intermediate"
+    final = _run_test(h, again["assessment_id"], [RIGHT] * 4 + [WRONG[0]] * 4)   # 4/8: below the pass mark
+    assert final["passed"] is False and final["level_change"] == "warning"
+    assert final["assessed_level"] == "intermediate"
+    # second failure in a row: the level follows the answers (pass mark only -> not verified)
+    final = _run_test(h, _start(h, "Python")["assessment_id"], [WRONG[0]] * 8)
+    assert final["level_change"] == "down" and final["assessed_level"] is None
+    assert final["outcome_note"] == "Second test in a row not passed: your verified Python level is now not verified."
+    assert _skill(h, "python")["assessed_proficiency_level"] is None
+
+    # SQL: 36 months of experience -> the first test is at Advanced
+    start = _start(h, "SQL")
+    assert start["level"] == "advanced" and start["test_kind"] == "first"
+    final = _run_test(h, start["assessment_id"], [RIGHT] * 4 + [WRONG[0]] * 4)
+    assert final["level_change"] == "none" and final["assessed_level"] is None
+    final = _run_test(h, _start(h, "SQL")["assessment_id"], [RIGHT] * 5 + [WRONG[0]] * 3)   # 5/8 passes
+    assert final["passed"] is True and final["assessed_level"] == "advanced" and final["upgrade_to"] == "expert"
+    expert = _start(h, "SQL", "expert")
+    assert expert["level"] == "expert" and expert["test_kind"] == "upgrade"
     assert client.post("/api/v1/assessments", headers=h, json={"skill": "SQL", "level": "guru"}).status_code == 422
+
+    # every attempt stays in the history, newest first
+    hist = client.get("/api/v1/assessments", headers=h).json()
+    assert [a["skill"] for a in hist].count("Python") == 4 and [a["skill"] for a in hist].count("SQL") == 3
+    assert hist[0]["status"] == "in_progress" and hist[0]["level"] == "expert"
 
 
 def test_unparseable_answer_is_rejected_without_using_the_question(seeker, fake_llm):
@@ -309,16 +352,15 @@ def test_copilot_offers_harder_test_and_yes_starts_it(seeker, fake_llm):
     r = chat("Verify my Python skill")
     conv = r["conversation_id"]
     assert r["cards"][0]["level"] == "intermediate"
-    assert "This test is at Intermediate level, the level you claimed for Python." in r["reply"]
-    for _ in range(5):
+    assert "This test is at Intermediate level. Python is not verified yet." in r["reply"]
+    for _ in range(8):
         r = chat(RIGHT, conv)
     assert r["cards"][0]["type"] == "assessment_result" and r["cards"][0]["upgrade_to"] == "advanced"
-    assert "Reply yes" in r["reply"] and "5/5 correct" in r["reply"]
-
-    assert "Verified at Intermediate, matching your claimed level." in r["reply"]
+    assert "Reply yes" in r["reply"] and "8/8 correct" in r["reply"]
+    assert "Verified at Intermediate." in r["reply"]
     r = chat("Yes!", conv)
     assert r["mode"] == "assessment" and r["cards"][0]["type"] == "assessment_question"
-    assert "Upgraded test: moving up from Intermediate to Advanced." in r["reply"]
+    assert "Upgrade test: moving up from Intermediate to Advanced." in r["reply"]
     assert r["cards"][0]["level"] == "advanced" and r["cards"][0]["question_number"] == 1
     chat("stop", conv)
     # "yes" without a pending offer is just a normal message

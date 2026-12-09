@@ -224,77 +224,39 @@ class TestAffinities:
 
 class TestFeedbackAndPreferencesApi:
 
-    def test_feedback_endpoint_trains_and_persists(self, seeker):
-        # Content-based feed first: snapshots carry component values, which
-        # are the deterministic input to the M4 weight update (§16).
-        put = client.put(
-            "/api/v1/profiles/me",
-            headers=seeker["headers"],
-            json={
-                "headline": "Backend engineer",
-                "bio": "Python and FastAPI developer",
-            },
-        )
-        assert put.status_code in (200, 201), put.text
-        feed = client.get(
-            "/api/v1/recommendations",
-            params={"limit": 30},
-            headers=seeker["headers"],
-        )
-        assert feed.status_code == 200, feed.text
+    def test_feedback_is_saved_without_training_when_m4_is_off(self, seeker, corpus_job):
+        """M4 is disabled by default: feedback is stored, nothing is learned."""
+        from app.core.config import get_settings
+        from app.models.feedback import Feedback
 
-        # Feedback target: a job the feed actually SERVED (its snapshot is
-        # the M4 input) that carries REQUIRED skills (they drive the affinity
-        # lean). Derived from the live feed, never from corpus composition,
-        # so the test stays valid as the corpus grows (test hygiene).
-        from uuid import UUID
-
-        served_ids = [item["job"]["id"] for item in feed.json()["items"]]
-        assert served_ids, "feed must serve at least one job"
-        # Live Adzuna items are transient (ids like "adzuna-…") — only
-        # platform jobs have DB rows/snapshots, so keep the UUID ids.
-        platform_ids = []
-        for served in served_ids:
-            try:
-                platform_ids.append(UUID(served))
-            except ValueError:
-                continue
-        assert platform_ids, "feed must serve at least one platform job"
-        with SessionLocal() as db:
-            target_id = db.scalar(
-                select(Job.id)
-                .join(Job.skills)
-                .where(
-                    Job.id.in_(platform_ids),
-                    JobSkill.is_required.is_(True),
-                )
-                .limit(1)
-            )
-        assert target_id is not None, "a served job must carry required skills"
-        job_id = str(target_id)
-
-        resp = client.post(
-            "/api/v1/feedback",
-            headers=seeker["headers"],
-            json={
-                "job_id": job_id,
-                "reason": "too_difficult",
-                "note": "needs more Kubernetes",
-            },
-        )
+        assert get_settings().personalization_enabled is False
+        resp = client.post("/api/v1/feedback", headers=seeker["headers"],
+                           json={"job_id": corpus_job["id"], "reason": "too_difficult", "note": "needs Kubernetes"})
         assert resp.status_code == 201, resp.text
         body = resp.json()
-        assert body["reason"] == "too_difficult"
-        assert body["job_id"] == job_id
+        assert body["reason"] == "too_difficult" and body["job_id"] == corpus_job["id"]
+        assert body["personalization_note"] == "Thanks, your feedback is saved."
+        with SessionLocal() as db:
+            from uuid import UUID
 
-        prefs = client.get("/api/v1/preferences", headers=seeker["headers"])
-        assert prefs.status_code == 200, prefs.text
-        data = prefs.json()
+            assert db.scalar(select(Feedback).where(Feedback.id == UUID(body["id"]))) is not None
+        data = client.get("/api/v1/preferences", headers=seeker["headers"]).json()
+        assert data["n_events"] == 0 and data["affinities"] == []
+
+    def test_feedback_trains_and_persists_when_personalization_enabled(self, seeker, corpus_job, monkeypatch):
+        from app.core.config import get_settings
+
+        monkeypatch.setattr(get_settings(), "personalization_enabled", True)
+        monkeypatch.setattr(get_settings(), "bandit_online_updates", False)
+        resp = client.post("/api/v1/feedback", headers=seeker["headers"],
+                           json={"job_id": corpus_job["id"], "reason": "too_difficult", "note": "needs Kubernetes"})
+        assert resp.status_code == 201, resp.text
+        data = client.get("/api/v1/preferences", headers=seeker["headers"]).json()
         assert len(data["weights"]) == 8
-        total = sum(w["weight"] for w in data["weights"])
-        # API rounds each weight to 4dp for display → Σ drift ≤ ~5e-4.
-        assert total == pytest.approx(1.0, abs=1e-3)
-        assert data["n_events"] >= 1
+        # API rounds each weight to 4dp for display -> sum drift <= ~5e-4.
+        assert sum(w["weight"] for w in data["weights"]) == pytest.approx(1.0, abs=1e-3)
+        # the weight step needs a snapshot from the retired 8-component feed (unit-tested in
+        # TestWeightMath); the skill-affinity update does not
         assert data["affinities"], "too_difficult leans required skills"
         assert data["affinities"][0]["score"] <= 0
 
