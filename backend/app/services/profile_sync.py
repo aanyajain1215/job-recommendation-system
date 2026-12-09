@@ -24,6 +24,19 @@ def _norm_str(val: Any) -> str:
     return " ".join(str(val or "").strip().lower().split())
 
 
+def _grad_year(item: dict) -> int | None:
+    """Graduation year under any of the keys used over time: the resume
+    parser writes ``year``, the profile form ``end_year``, older rows
+    ``grad_year``."""
+    for key in ("grad_year", "year", "end_year", "graduation_year"):
+        raw = str(item.get(key) or "").strip()
+        if raw[:4].isdigit():
+            year = int(raw[:4])
+            if 1950 <= year <= 2100:
+                return year
+    return None
+
+
 def sync_jsonb_to_structured(db: Session, profile: Profile) -> dict[str, int]:
     """Idempotently backfills profile JSONB education/work_experience into structured rows.
 
@@ -31,19 +44,21 @@ def sync_jsonb_to_structured(db: Session, profile: Profile) -> dict[str, int]:
     - Education: (profile_id, lower(degree), lower(institution))
     - Experience: (profile_id, lower(title), lower(company))
 
+    Existing education rows with the same key get a missing/changed
+    graduation year and a missing field of study filled in.
+
     Returns:
-        {"education_added": count, "experience_added": count}
+        {"education_added": count, "education_updated": count, "experience_added": count}
     """
-    stats = {"education_added": 0, "experience_added": 0}
+    stats = {"education_added": 0, "education_updated": 0, "experience_added": 0}
 
     # 1. Backfill education
     if profile.education and isinstance(profile.education, list):
         existing_edu = db.scalars(
             select(Education).where(Education.profile_id == profile.id)
         ).all()
-        existing_edu_keys = {
-            (_norm_str(e.degree), _norm_str(e.institution)) for e in existing_edu
-        }
+        existing_by_key = {(_norm_str(e.degree), _norm_str(e.institution)): e for e in existing_edu}
+        existing_edu_keys = set(existing_by_key)
 
         has_primary = any(e.is_primary for e in existing_edu)
         for item in profile.education:
@@ -53,6 +68,18 @@ def sync_jsonb_to_structured(db: Session, profile: Profile) -> dict[str, int]:
             inst = item.get("institution") or item.get("school")
             key = (_norm_str(deg), _norm_str(inst))
             if not key[0] and not key[1]:
+                continue
+            if key in existing_by_key:
+                # same degree already stored: fill what it is missing (a re-parse
+                # or an edit may add the year or field), never blank anything
+                row = existing_by_key[key]
+                year = _grad_year(item)
+                if year is not None and row.grad_year != year:
+                    row.grad_year = year
+                    stats["education_updated"] = stats.get("education_updated", 0) + 1
+                fld = str(item.get("field_of_study") or item.get("major") or "").strip()[:200]
+                if fld and not row.field_of_study:
+                    row.field_of_study = fld
                 continue
             if key not in existing_edu_keys:
                 is_prim = bool(item.get("is_primary", False))
@@ -65,7 +92,7 @@ def sync_jsonb_to_structured(db: Session, profile: Profile) -> dict[str, int]:
                     degree=str(deg).strip()[:200] if deg else None,
                     institution=str(inst).strip()[:200] if inst else None,
                     field_of_study=str(item.get("field_of_study") or item.get("major") or "").strip()[:200] or None,
-                    grad_year=int(item["grad_year"]) if str(item.get("grad_year", "")).isdigit() else None,
+                    grad_year=_grad_year(item),
                     is_primary=is_prim,
                 )
                 db.add(row)

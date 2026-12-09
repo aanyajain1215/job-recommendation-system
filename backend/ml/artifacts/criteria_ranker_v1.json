@@ -1,0 +1,106 @@
+{
+  "version": "criteria_ranker_v1",
+  "model": "EG-NAM (5-seed ensemble)",
+  "names": [
+    "skill_coverage",
+    "has_job_skills",
+    "job_skill_count_log",
+    "text_fit",
+    "candidate_degree",
+    "required_degree",
+    "degree_gap",
+    "degree_equivalent_ok",
+    "candidate_years",
+    "candidate_years_known",
+    "required_years_",
+    "required_years_known",
+    "years_gap",
+    "years_since_graduation",
+    "graduation_known",
+    "job_asks_freshers",
+    "job_level_expected",
+    "job_level_junior_prob"
+  ],
+  "pairs": [
+    [
+      "candidate_years",
+      "job_level_expected"
+    ],
+    [
+      "candidate_years",
+      "job_level_junior_prob"
+    ],
+    [
+      "required_years_",
+      "years_since_graduation"
+    ],
+    [
+      "text_fit",
+      "required_years_"
+    ]
+  ],
+  "hp": {
+    "hidden": 16,
+    "dropout": 0.32863086924167584,
+    "feature_dropout": 0.17053031770955226,
+    "lr": 0.0004163870502703228,
+    "weight_decay": 0.00024553931529082515,
+    "output_penalty": 0.0718098205965046,
+    "listnet": 1.4320296623335642,
+    "epochs": 12,
+    "jobs_per_batch": 8,
+    "n_pairs": 4
+  },
+  "temperature": 0.0004901468753786817,
+  "shift": 0.0010411391034722333,
+  "strong_match_threshold": 0.49900001287460327,
+  "criterion_of_feature": {
+    "skill_coverage": "skills",
+    "has_job_skills": "skills",
+    "job_skill_count_log": "skills",
+    "text_fit": "resume_text_fit",
+    "candidate_degree": "education",
+    "required_degree": "education",
+    "degree_gap": "education",
+    "degree_equivalent_ok": "education",
+    "candidate_years": "experience",
+    "candidate_years_known": "experience",
+    "required_years_": "experience",
+    "required_years_known": "experience",
+    "years_gap": "experience",
+    "years_since_graduation": "graduation_year",
+    "graduation_known": "graduation_year",
+    "job_asks_freshers": "career_stage_fit",
+    "job_level_expected": "career_stage_fit",
+    "job_level_junior_prob": "career_stage_fit"
+  },
+  "weights_file": "criteria_ranker_v1.pt",
+  "trained_on": "Resume-JD Fit (human labels), job-grouped split",
+  "test_ndcg@10": 0.7352,
+  "importance_by_criterion": {
+    "resume_text_fit": 0.3345,
+    "skills": 0.2888,
+    "eligibility_gate": 0.2371,
+    "experience": 0.0401,
+    "education": 0.0364,
+    "career_stage_fit": 0.0272,
+    "graduation_year": 0.0179,
+    "interaction: text_fit x required_years_": 0.0067,
+    "interaction: required_years_ x years_since_graduation": 0.0043,
+    "interaction: candidate_years x job_level_expected": 0.0039,
+    "interaction: candidate_years x job_level_junior_prob": 0.0031
+  },
+  "test_metrics": {
+    "ndcg@10": 0.7352,
+    "ndcg@5": 0.7229,
+    "auc_any_fit": 0.6087
+  },
+  "strong_match": {
+    "value": 0.49900001287460327,
+    "chosen_on": "validation, max F1 for 'Good fit'",
+    "val_f1": 0.4318,
+    "test_precision": 0.2896,
+    "test_recall": 0.8668,
+    "test_f1": 0.4341
+  }
+}

@@ -693,15 +693,15 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             "start_skill_assessment",
-            "Verify the user's proficiency in ONE skill on their profile with a 5-question multiple-choice quiz at their claimed level (basics, find-the-output, tricky concepts, pick-the-right-code; auto-graded). Use when the user asks to test, verify or assess a skill. Pass `level` only when the user asks for a specific level (e.g. a harder test).",
+            "Verify the user's proficiency in ONE skill on their profile with an 8-question multiple-choice test at one level (two each of basics, find-the-output, tricky concepts, pick-the-right-code; auto-graded and IRT-scored). Use when the user asks to test, verify or assess a skill. Pass `level` only when the user asks for a specific level (e.g. a harder test).",
             {
                 "type": "object",
                 "properties": {
                     "skill": {"type": "string", "description": "Skill name as on the profile, e.g. 'Python'"},
                     "level": {
                         "type": "string",
-                        "enum": ["beginner", "intermediate", "advanced"],
-                        "description": "Only when the user asks for a specific level; default is their claimed level",
+                        "enum": ["beginner", "intermediate", "advanced", "expert"],
+                        "description": "Only when the user asks for a specific level; default is their current verified level, else the level their experience implies",
                     },
                 },
                 "required": ["skill"],

@@ -23,7 +23,7 @@ import urllib.request
 from pathlib import Path
 
 from app.core.config import get_settings
-from app.core.resilience import circuit_breaker, retry_call
+from app.core.resilience import circuit_breaker
 
 log = logging.getLogger(__name__)
 
@@ -36,28 +36,91 @@ def provider_names() -> tuple[str, ...]:
     return PROVIDERS
 
 
-def _get_json(url: str, params: dict | None = None, timeout: int = 20) -> dict:
+class ProviderClientError(RuntimeError):
+    """The provider rejected THIS request (4xx other than 429): bad parameter,
+    bad credentials. Retrying cannot help, and it says nothing about the
+    provider's health, so it never counts toward the circuit breaker."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(f"HTTP {status}: {message}")
+        self.status = status
+
+
+class ProviderUnavailable(RuntimeError):
+    """Transient failure (timeout, connection error, 429, 5xx) after retries,
+    or the circuit is open."""
+
+
+def _is_transient(exc: BaseException) -> bool:
+    import socket
+    import urllib.error
+
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code == 429 or exc.code >= 500
+    return isinstance(exc, (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError))
+
+
+def _get_json(url: str, params: dict | None = None, timeout: float = 20, *, attempts: int = 3,
+              deadline: float | None = None) -> dict:
+    """GET JSON with retries for TRANSIENT failures only.
+
+    * 4xx (except 429) raises ProviderClientError at once: no retry, no breaker
+      count (one bad `where` must not shut the provider off for every user).
+    * transient errors retry with backoff while time remains before `deadline`
+      (monotonic seconds); each try gets at most the remaining time.
+    * the per-host circuit breaker opens only on transient failures.
+    """
+    import urllib.error
+
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
-
-    def _do():
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed API hosts
-            return json.loads(resp.read().decode("utf-8"))
-
     host = urllib.parse.urlparse(url).netloc or "external"
-    try:
-        return circuit_breaker.call(
-            f"http:{host}",
-            lambda: retry_call(_do, attempts=3, base_delay=0.4, max_delay=3.0, retry_exceptions=(Exception,)),
-        )
-    except Exception:
-        raise
+    key = f"http:{host}"
+    if not circuit_breaker.allow(key):
+        raise ProviderUnavailable(f"circuit_open:{key}")
+    last: BaseException | None = None
+    for i in range(max(1, attempts)):
+        remaining = None if deadline is None else deadline - time.monotonic()
+        if remaining is not None and remaining <= 0.2:
+            break
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=min(timeout, remaining) if remaining else timeout) as resp:  # noqa: S310
+                data = json.loads(resp.read().decode("utf-8"))
+            circuit_breaker.record_success(key)
+            return data
+        except urllib.error.HTTPError as exc:
+            if not _is_transient(exc):
+                body = ""
+                try:
+                    body = exc.read().decode("utf-8", "replace")[:200]
+                except Exception:  # noqa: BLE001
+                    pass
+                raise ProviderClientError(exc.code, body or str(exc.reason)) from exc
+            last = exc
+        except json.JSONDecodeError as exc:  # garbage body: treat as transient
+            last = exc
+        except Exception as exc:  # noqa: BLE001
+            if not _is_transient(exc):
+                raise
+            last = exc
+        if i < attempts - 1:
+            pause = min(3.0, 0.4 * (2 ** i))
+            if deadline is not None:
+                pause = min(pause, max(0.0, deadline - time.monotonic() - 0.5))
+            time.sleep(pause)
+    circuit_breaker.record_failure(key)
+    raise ProviderUnavailable(f"{host}: {last or 'deadline reached'}") from last
 
 
 # ---------------------------------------------------------------------------
 # Provider adapters → raw posting dict
 # ---------------------------------------------------------------------------
+
+# Adzuna's own job-type filters (query parameters with value 1)
+ADZUNA_CONTRACT_FILTERS = {"full_time": "full_time", "part_time": "part_time", "contract": "contract",
+                           "permanent": "permanent"}
+
 
 def fetch_adzuna_search(
     query: str,
@@ -68,41 +131,64 @@ def fetch_adzuna_search(
     sort_by: str | None = None,
     full_time: int | None = None,
     timeout: float | None = None,
+    country: str | None = None,
+    job_type: str | None = None,
+    salary_min: int | None = None,
+    max_days_old: int | None = None,
+    what_or: str | None = None,
+    deadline: float | None = None,
+    attempts: int = 3,
 ) -> tuple[list[dict], int]:
     """Live Adzuna search → (raw postings, total match count).
 
-    Used by the query-time live search (`app.services.live_jobs`): `where` is
-    Adzuna's location filter, `sort_by` its own ordering ("date" | "salary" |
-    None = best match), `full_time` restricts to permanent roles when set.
-    Raises on transport/provider errors — callers degrade to platform-only.
+    `country` picks the national index (default: settings.adzuna_country);
+    currency and the posting link follow it. `where` is Adzuna's location
+    filter, `sort_by` its ordering ("date" | "salary" | None = best match),
+    `job_type` one of full_time | part_time | contract | permanent,
+    `salary_min` in the country's currency. Raises ProviderClientError /
+    ProviderUnavailable; callers degrade to platform-only and say so.
     """
+    from app.services.ingest import adzuna_geo
+
     settings = get_settings()
     if not (settings.adzuna_app_id and settings.adzuna_app_key):
-        raise RuntimeError("ADZUNA_APP_ID/ADZUNA_APP_KEY not configured")
-    country = settings.adzuna_country or "in"
+        raise ProviderUnavailable("ADZUNA_APP_ID/ADZUNA_APP_KEY not configured")
+    country = (country or settings.adzuna_country or "in").lower()
     url = f"https://api.adzuna.com/v1/api/jobs/{country}/search/{page}"
     params: dict = {
         "app_id": settings.adzuna_app_id,
         "app_key": settings.adzuna_app_key,
         "content-type": "application/json",
         "results_per_page": results_per_page,
-        "what": query,
     }
+    if query and query.strip():
+        params["what"] = query
+    if what_or and what_or.strip():
+        params["what_or"] = what_or  # any of these words (Adzuna ORs them)
     if full_time is not None:
         params["full_time"] = full_time
+    if job_type in ADZUNA_CONTRACT_FILTERS:
+        params[ADZUNA_CONTRACT_FILTERS[job_type]] = 1
     if where:
         params["where"] = where
     if sort_by:
         params["sort_by"] = sort_by
+    if salary_min:
+        params["salary_min"] = int(salary_min)
+    if max_days_old:
+        params["max_days_old"] = int(max_days_old)
     data = _get_json(
         url,
         params,
         timeout=timeout if timeout is not None else settings.ingest_http_timeout,
+        attempts=attempts,
+        deadline=deadline,
     )
     out: list[dict] = []
     for row in data.get("results", []):
         company = row.get("company") or {}
         location = row.get("location") or {}
+        category = row.get("category") or {}
         out.append(
             {
                 "source": "adzuna",
@@ -113,13 +199,19 @@ def fetch_adzuna_search(
                 "location": location.get("display_name") or "",
                 "salary_min": row.get("salary_min"),
                 "salary_max": row.get("salary_max"),
-                "currency": None,  # Adzuna returns local currency — parsed from text/geo later
+                # Adzuna reports salaries in the currency of the national index searched
+                "currency": adzuna_geo.currency(country),
+                "country": country,
                 # Stable details page, NOT redirect_url: the API's redirect_url is
                 # an /land/ad/ link carrying a signed `se=` token (session/IP-bound,
                 # rots to 403 in a different browser). /details/<id> is permalink-stable.
-                "url": f"https://www.adzuna.in/details/{row.get('id')}",
+                "url": adzuna_geo.details_url(country, str(row.get("id") or "")),
                 "posted_at": row.get("created") or "",
                 "is_remote": "remote" in ((row.get("title") or "") + (location.get("display_name") or "")).lower(),
+                "contract_type": row.get("contract_type"),      # permanent | contract | None
+                "contract_time": row.get("contract_time"),      # full_time | part_time | None
+                "salary_is_predicted": str(row.get("salary_is_predicted") or "0") == "1",
+                "category": category.get("label"),
             }
         )
     return out, int(data.get("count") or 0)

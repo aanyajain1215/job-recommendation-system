@@ -42,8 +42,9 @@ class ParsedSkill(BaseModel):
 class ParsedEducation(BaseModel):
     degree: str | None = None
     institution: str | None = None
-    year: int | None = None
+    year: int | None = None           # graduation / expected graduation year
     field_of_study: str | None = None
+    level: str | None = None          # high_school | diploma | bachelor | master | doctorate (set in code)
 
 
 class ParsedWorkExperience(BaseModel):
@@ -79,6 +80,47 @@ class ParsedResume(BaseModel):
     projects: list[dict[str, Any]] = Field(default_factory=list)
     certifications: list[dict[str, Any]] = Field(default_factory=list)
     interests: list[str] = Field(default_factory=list)
+    # ---- Eligibility (computed in code from `education`, never by the LLM) ----
+    graduation_year: int | None = None
+    education_level: str | None = None
+
+
+def finalize_education(parsed: "ParsedResume", text: str) -> "ParsedResume":
+    """Deterministic education pass, run after either parser.
+
+    * No education rows (regex parser, or the LLM found none): use the
+      deterministic extractor shared with the ranker.
+    * LLM rows: each gets its level from the same degree patterns, and a
+      missing year is filled from the deterministic row of the same level.
+    * graduation_year = latest year of a diploma-or-higher degree;
+      education_level = highest degree level.
+    """
+    from app.services import criteria_features as cf  # noqa: PLC0415
+
+    det = cf.education_entries(text)
+    if not parsed.education:
+        parsed.education = [
+            ParsedEducation(degree=e["degree"], institution=e["institution"], year=e["year"],
+                            field_of_study=e["field_of_study"], level=e["level"])
+            for e in det
+        ]
+    else:
+        by_level: dict[str, dict] = {}
+        for e in det:
+            by_level.setdefault(e["level"], e)
+        for row in parsed.education:
+            rank = cf.candidate_degree_rank(" ".join(filter(None, [row.degree, row.field_of_study])))
+            row.level = cf.EDUCATION_LEVELS.get(rank) if rank else row.level
+            if row.level and row.year is None and row.level in by_level:
+                row.year = by_level[row.level]["year"]
+            if row.year is not None and not (1950 <= row.year <= 2100):
+                row.year = None
+    ranked = [(cf.EDUCATION_RANK.get(r.level or "", 0), r.year) for r in parsed.education]
+    top = max((rk for rk, _ in ranked), default=0)
+    parsed.education_level = cf.EDUCATION_LEVELS.get(top)
+    years = [y for rk, y in ranked if y and rk >= 2]
+    parsed.graduation_year = max(years) if years else None
+    return parsed
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +389,9 @@ class RegexResumeParser:
     """Heuristic parser — zero external calls."""
 
     def parse(self, text: str) -> ParsedResume:
+        return finalize_education(self._parse(text), text)
+
+    def _parse(self, text: str) -> ParsedResume:
         text_lower = text.lower()
         found_skills: list[ParsedSkill] = []
         for name, category in _TECH_SKILLS:
@@ -459,7 +504,7 @@ class LlmResumeParser:
         parsed.parser_used = self._provider.name
         if parsed.seniority is None:
             parsed.seniority = _infer_seniority(text, parsed.years_of_experience)
-        return parsed
+        return finalize_education(parsed, text)
 
 
 # Back-compat alias (pre-provider name; nothing may break importing it)

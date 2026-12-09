@@ -1,0 +1,59 @@
+{
+  "seed": 20261208,
+  "d_error": {
+    "part_a": 0.10706001587544962,
+    "part_b": 0.20532982052695156
+  },
+  "level_balance": {
+    "part_a": {
+      "location": {
+        "preferred_city": 48,
+        "same_state": 48,
+        "other_state": 48
+      },
+      "work_mode": {
+        "onsite": 48,
+        "hybrid": 48,
+        "remote": 48
+      },
+      "salary": {
+        "minus20": 37,
+        "match": 36,
+        "plus20": 36,
+        "plus40": 35
+      },
+      "employment_type": {
+        "full_time": 48,
+        "internship": 48,
+        "contract": 48
+      }
+    },
+    "part_b": {
+      "primary_skill": {
+        "verified_above": 25,
+        "verified_at": 25,
+        "verified_below": 24,
+        "exp_at": 11,
+        "exp_below": 12,
+        "not_set": 12,
+        "missing": 11
+      },
+      "secondary_skill": {
+        "verified_at_or_above": 39,
+        "unverified": 40,
+        "missing": 41
+      },
+      "test_performance": {
+        "high": 36,
+        "moderate": 38,
+        "none": 46
+      },
+      "stage": {
+        "final_year_student": 30,
+        "fresher": 31,
+        "exp_1_2": 29,
+        "exp_3_5": 30
+      }
+    }
+  }
+}

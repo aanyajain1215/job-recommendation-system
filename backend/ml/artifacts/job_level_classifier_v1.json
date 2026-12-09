@@ -1,0 +1,19 @@
+{
+  "version": "job_level_classifier_v1",
+  "labels": [
+    "Internship",
+    "Entry level",
+    "Associate",
+    "Mid-Senior level",
+    "Director",
+    "Executive"
+  ],
+  "served": "ensemble",
+  "ensemble_bge_weight": 0.55,
+  "max_len": 320,
+  "snippet_chars": 500,
+  "model_dir": "job_level_classifier_v1",
+  "tfidf": "job_level_tfidf_v1.joblib",
+  "base_model": "BAAI/bge-base-en-v1.5",
+  "data": "LinkedIn Job Postings 2023-24, OpenML 45952 (CC BY-SA)"
+}

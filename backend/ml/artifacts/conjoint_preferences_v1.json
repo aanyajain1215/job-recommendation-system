@@ -1,0 +1,79 @@
+{
+  "version": "conjoint_preferences_v1",
+  "provenance": "SYNTHETIC",
+  "generated_at": "2026-12-09T00:11:25",
+  "parts": {
+    "A": {
+      "model": "MXL",
+      "coefficients": {
+        "location=same_state": -0.65623,
+        "location=other_state": -1.07255,
+        "work_mode=hybrid": 0.15345,
+        "work_mode=remote": 0.62981,
+        "employment_type=internship": -0.22541,
+        "employment_type=contract": -0.94319,
+        "salary_log": 3.44972,
+        "employment_type=internship|earlier_year": 0.41523,
+        "employment_type=contract|earlier_year": -0.12586,
+        "employment_type=internship|recent_grad": -0.39944,
+        "employment_type=contract|recent_grad": 0.19649,
+        "employment_type=internship|professional": -0.91066,
+        "employment_type=contract|professional": 0.61007,
+        "none": -1.01872,
+        "left": 0.04855
+      },
+      "random_sd": {
+        "location=same_state": 0.4313,
+        "location=other_state": 0.8879,
+        "work_mode=hybrid": 0.2787,
+        "work_mode=remote": 0.8226,
+        "employment_type=internship": 0.1586,
+        "employment_type=contract": 0.3344,
+        "salary_log": 2.7677,
+        "none": 0.8501
+      },
+      "importance": {
+        "location": 0.2344,
+        "work_mode": 0.1376,
+        "salary": 0.4219,
+        "employment_type": 0.2061
+      },
+      "holdout_hit_rate": 0.5596
+    },
+    "B": {
+      "model": "MNL",
+      "coefficients": {
+        "primary_skill=verified_at": -0.00186,
+        "primary_skill=verified_below": -1.18922,
+        "primary_skill=exp_at": -1.27707,
+        "primary_skill=exp_below": -2.50935,
+        "primary_skill=not_set": -2.82305,
+        "primary_skill=missing": -3.80732,
+        "secondary_skill=unverified": -0.30117,
+        "secondary_skill=missing": -1.00934,
+        "test_performance=moderate": -0.61815,
+        "stage=fresher|internship": -1.17032,
+        "stage=exp_1_2|internship": -1.41746,
+        "stage=exp_3_5|internship": -1.91837,
+        "none|internship": -1.71794,
+        "stage=fresher|entry": 0.61597,
+        "stage=exp_1_2|entry": 1.08907,
+        "stage=exp_3_5|entry": -0.21636,
+        "none|entry": -1.63326,
+        "stage=fresher|mid": 0.76437,
+        "stage=exp_1_2|mid": 2.1149,
+        "stage=exp_3_5|mid": 3.39569,
+        "none|mid": -0.49866,
+        "left": 0.12844
+      },
+      "random_sd": null,
+      "importance": {
+        "primary_skill": 0.6314,
+        "secondary_skill": 0.1674,
+        "test_performance": 0.1025,
+        "stage": 0.0988
+      },
+      "holdout_hit_rate": 0.6078
+    }
+  }
+}

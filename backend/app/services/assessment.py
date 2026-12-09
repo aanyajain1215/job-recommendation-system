@@ -1,22 +1,28 @@
-"""Multiple-choice skill assessment (Career Copilot).
+"""Multiple-choice skill verification (Career Copilot).
 
 Flow
 ----
-1. ``start``: the user asks to verify a skill they list. Every question is
-   asked at ONE level: their claimed level (beginner=1, intermediate=2,
-   advanced/expert=3; intermediate when unset), or an explicitly requested
-   level (the "upgrade" test offered after a very high score).
-2. Each of the ``MAX_QUESTIONS`` questions is a 4-option MCQ. The mix is
-   fixed for balance (``QUESTION_PLAN``): basics, find-the-output, tricky
-   theory, pick-the-right-snippet for a scenario, and another output question.
-3. ``answer``: the user picks A-D. Grading is deterministic: the pick is
-   compared with the stored key - no LLM judges free text.
-4. After the last question: mean score >= ``PASS_SCORE`` verifies the tested
-   level; below it the verified level is one lower (beginner floor). Failing
-   an upgrade test never lowers a level verified earlier. A mean score
-   >= ``UPGRADE_SCORE`` below advanced offers a test one level higher.
-   The result is written to ``ProfileSkill.assessed_proficiency_level``; the
-   claimed level is never overwritten.
+1. ``start``: the user verifies a skill on their profile at a level they pick
+   (beginner .. expert). Default: their current verified level (re-verify),
+   else the level their experience implies, else intermediate.
+2. ``QUESTIONS_PER_TEST`` (8) 4-option questions, all at that level, two of
+   each type (basics, find-the-output, tricky concept, pick-the-right-code),
+   matching the design the IRT model was fitted on.
+3. ``answer``: the pick is compared with the stored key (no LLM judging).
+4. Scoring (app.services.irt): an explanatory IRT model turns the answers into
+   an ability estimate. The attempt passes when that ability reaches the
+   level's standard (expected 5 of 8 correct at that level); harder question
+   types count for more. Its 0-100 proficiency score is on one scale across
+   levels. Without fitted IRT parameters the 5-of-8 pass mark decides.
+5. Outcome (``decide``), the latest result always counts:
+   * pass above the current verified level -> upgraded to the tested level;
+   * fail ABOVE the current level -> the earlier verified level stays;
+   * fail AT or BELOW the current level -> first time: the level stays and
+     the user is warned; second failure in a row -> the level moves to what
+     the answers support (IRT), possibly none;
+   * no earlier level: pass -> verified at the tested level; fail -> the
+     highest lower level the answers support (IRT), else not verified.
+   The proficiency score of the latest attempt is stored either way.
 
 The LLM only writes the questions. Each one is schema-validated, then solved
 again by the LLM without the key; a question whose key the solver disagrees
@@ -30,6 +36,7 @@ from __future__ import annotations
 import logging
 import random
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 from uuid import UUID
@@ -45,21 +52,20 @@ from app.models.skill import ProfileSkill
 
 log = logging.getLogger(__name__)
 
-MAX_QUESTIONS = 5
-PASS_SCORE = 0.6       # 3 of 5 correct
-UPGRADE_SCORE = 0.8    # 4 of 5 correct earns an offer to test one level higher
+from app.services import irt  # noqa: E402
+
+MAX_QUESTIONS = irt.QUESTIONS_PER_TEST          # 8
+PASS_MARK = irt.PASS_MARK                       # 5 of 8 (fallback rule; IRT uses the same standard)
+PASS_SCORE = PASS_MARK / MAX_QUESTIONS          # kept for older readers
 MAX_ANSWER_CHARS = 600
 LETTERS = "ABCD"
-# One entry per question, in order: an even mix of theory and code reading.
-QUESTION_PLAN = ("basics", "output", "tricky", "scenario", "output")
-LEVEL_BY_DIFFICULTY = {1: ProficiencyLevel.BEGINNER, 2: ProficiencyLevel.INTERMEDIATE, 3: ProficiencyLevel.ADVANCED}
-DIFFICULTY_BY_LEVEL = {
-    ProficiencyLevel.BEGINNER: 1,
-    ProficiencyLevel.INTERMEDIATE: 2,
-    ProficiencyLevel.ADVANCED: 3,
-    ProficiencyLevel.EXPERT: 3,
+# One entry per question, in order: two of each type (the IRT reference design).
+QUESTION_PLAN = ("basics", "output", "tricky", "scenario", "basics", "output", "tricky", "scenario")
+LEVEL_BY_DIFFICULTY = {
+    1: ProficiencyLevel.BEGINNER, 2: ProficiencyLevel.INTERMEDIATE, 3: ProficiencyLevel.ADVANCED, 4: ProficiencyLevel.EXPERT,
 }
-DIFFICULTY_LABEL = {1: "beginner", 2: "intermediate", 3: "advanced"}
+DIFFICULTY_BY_LEVEL = {lvl: d for d, lvl in LEVEL_BY_DIFFICULTY.items()}
+DIFFICULTY_LABEL = {1: "beginner", 2: "intermediate", 3: "advanced", 4: "expert"}
 TYPE_LABEL = {
     "basics": "Basics",
     "output": "Find the output",
@@ -202,7 +208,7 @@ def _question_prompt(skill: str, difficulty: int, qtype: str, asked: list[str], 
 Variation seed: {seed} (use it to pick a fresh sub-topic and example).
 
 Skill: {skill}
-Level: {level} ({difficulty} of 3) - match this difficulty exactly.
+Level: {level} ({difficulty} of 4) - match this difficulty exactly.
 Write {_KIND[qtype].format(skill=skill, level=level)}
 
 Rules:
@@ -366,28 +372,79 @@ def parse_choice(text: str, options: list[str]) -> int | None:
 
 
 def parse_level(level: str | None) -> int | None:
-    """'Advanced' / 'advanced level' -> 3; None when not a level name."""
+    """'Advanced' / 'expert level' -> 3 / 4; None when not a level name."""
     key = (level or "").lower().replace("level", "").strip()
     for diff, label in DIFFICULTY_LABEL.items():
         if key == label:
             return diff
-    return 3 if key == "expert" else None
+    return None
 
 
-def final_level(items: list[SkillAssessmentItem], target: int) -> tuple[ProficiencyLevel, float, bool]:
-    """Mean score >= PASS_SCORE verifies the tested level, otherwise one level
-    lower (beginner floor). Returns (level, mean score, passed)."""
-    graded = [i for i in items if i.score is not None]
-    overall = round(sum(float(i.score) for i in graded) / len(graded), 3) if graded else 0.0
-    passed = bool(graded) and overall >= PASS_SCORE
-    return LEVEL_BY_DIFFICULTY[target if passed else max(1, target - 1)], overall, passed
+def attempt_responses(items: list[SkillAssessmentItem]) -> list[irt.Response]:
+    return [irt.Response(int(i.difficulty), i.question_type, i.chosen_index == i.correct_index)
+            for i in items if i.chosen_index is not None and i.correct_index is not None]
+
+
+def supported_level(result: irt.AttemptResult, tested: int, params: irt.IrtParams | None) -> int | None:
+    """Highest level <= tested whose standard the attempt's ability estimate
+    reaches (IRT only: questions at one level still measure ability)."""
+    if params is None or result.method != "irt":
+        return tested if result.passed else None
+    tau = irt.thresholds(params)
+    reached = [lvl for lvl in range(1, tested + 1) if result.theta >= tau[lvl - 1]]
+    return max(reached) if reached else None
+
+
+@dataclass
+class Outcome:
+    level: ProficiencyLevel | None
+    failed_attempts: int
+    change: str          # "up" | "same" | "kept" | "warning" | "down" | "new" | "none"
+    note: str
+
+
+def decide(current: ProficiencyLevel | None, failed_attempts: int, tested: int,
+           result: irt.AttemptResult, params: irt.IrtParams | None, skill: str = "this skill") -> Outcome:
+    """Verified level after an attempt (rules in the module docstring)."""
+    cur = DIFFICULTY_BY_LEVEL.get(current) if current else None
+    name = DIFFICULTY_LABEL[tested].capitalize()
+    if result.passed:
+        if cur is None:
+            return Outcome(LEVEL_BY_DIFFICULTY[tested], 0, "new", f"Verified at {name}.")
+        if tested > cur:
+            return Outcome(LEVEL_BY_DIFFICULTY[tested], 0, "up",
+                           f"Level upgraded: your verified {skill} level went from {_cap(current)} to {name}.")
+        return Outcome(current, 0, "same", f"Passed. Your verified {skill} level stays {_cap(current)}.")
+    if cur is not None and tested > cur:
+        return Outcome(current, failed_attempts, "kept",
+                       f"Not passed at {name}. Your verified {skill} level stays {_cap(current)}: "
+                       "a harder test never lowers a level you already verified.")
+    if cur is not None:
+        if failed_attempts + 1 < 2:
+            return Outcome(current, failed_attempts + 1, "warning",
+                           f"Not passed at {name}. Your verified {skill} level stays {_cap(current)} for now; "
+                           f"if the next {name}-or-lower test is not passed either, the level will be updated "
+                           "to what your answers show.")
+        lvl = supported_level(result, min(tested, cur), params)
+        new = LEVEL_BY_DIFFICULTY[lvl] if lvl else None
+        if new == current:
+            return Outcome(current, 0, "same", f"Your verified {skill} level stays {_cap(current)}.")
+        return Outcome(new, 0, "down",
+                       f"Second test in a row not passed: your verified {skill} level is now "
+                       f"{_cap(new) if new else 'not verified'}.")
+    lvl = supported_level(result, tested - 1, params) if tested > 1 else None
+    if lvl:
+        return Outcome(LEVEL_BY_DIFFICULTY[lvl], 0, "new",
+                       f"Not passed at {name}, but your answers show {DIFFICULTY_LABEL[lvl].capitalize()} level: "
+                       f"verified at {DIFFICULTY_LABEL[lvl].capitalize()}.")
+    return Outcome(None, 0, "none", f"Not passed at {name}. {skill} stays unverified; you can try again any time.")
 
 
 def upgrade_offer(assessment: SkillAssessment) -> str | None:
-    """Level of the harder test to suggest after a very high score, if any."""
-    if assessment.status != "completed" or float(assessment.score or 0) < UPGRADE_SCORE:
+    """After a passed test below expert, offer the next level (the user decides)."""
+    if assessment.status != "completed" or not assessment.passed:
         return None
-    if assessment.current_difficulty >= 3:
+    if assessment.current_difficulty >= 4:
         return None
     return DIFFICULTY_LABEL[assessment.current_difficulty + 1]
 
@@ -398,63 +455,34 @@ def _cap(level: ProficiencyLevel | str | None) -> str:
 
 
 def level_context(assessment: SkillAssessment) -> dict[str, Any]:
-    """What level this test is at relative to the claim, in words the user sees
-    at the start of every test (and the level change once it is finished)."""
+    """The test's level relative to the current verified level, shown at the
+    start of every test, plus the outcome once it is finished."""
     skill = assessment.skill.name if assessment.skill else "this skill"
     target = assessment.current_difficulty
     tested = DIFFICULTY_LABEL[target].capitalize()
-    claimed = assessment.claimed_level
-    claimed_diff = DIFFICULTY_BY_LEVEL.get(claimed or ProficiencyLevel.INTERMEDIATE, 2)
     before = assessment.verified_before
     before_diff = DIFFICULTY_BY_LEVEL.get(before) if before else None
-
-    upgraded_from: str | None = None
-    if target > claimed_diff:
+    if before_diff is None:
+        kind, note = "first", f"This test is at {tested} level. {skill} is not verified yet."
+    elif target > before_diff:
         kind = "upgrade"
-        # moving up from the level verified so far (if it sits between claim and test), else from the claim
-        if before_diff is not None and claimed_diff <= before_diff < target:
-            upgraded_from = _cap(DIFFICULTY_LABEL[before_diff])
-        else:
-            upgraded_from = _cap(DIFFICULTY_LABEL[claimed_diff])
-        note = f"Upgraded test: moving up from {upgraded_from} to {tested}. Every question is at {tested} level"
-        note += f" (you originally claimed {_cap(claimed)})." if claimed and _cap(claimed) != upgraded_from else "."
-    elif target < claimed_diff:
-        kind = "lower"
-        note = f"This test is at {tested} level, as you asked (below your claimed {_cap(claimed)})."
+        note = (f"Upgrade test: moving up from {_cap(before)} to {tested}. If you do not pass, "
+                f"your verified {_cap(before)} level stays.")
+    elif target == before_diff:
+        kind = "reverify"
+        note = (f"Re-verification at your current level, {tested}. Not passing once keeps the level "
+                "(with a warning); not passing twice in a row updates it to what your answers show.")
     else:
-        kind = "claimed"
-        if claimed:
-            note = f"This test is at {tested} level, the level you claimed for {skill}."
-        else:
-            note = f"This test is at {tested} level (no level is claimed for {skill} on your profile, so {tested} is used)."
-    if before is not None and kind != "upgrade":
-        note += f" Your current verified level is {_cap(before)}."
-
+        kind = "lower"
+        note = (f"This test is at {tested}, below your verified {_cap(before)}. Passing keeps {_cap(before)}; "
+                "not passing counts as a failed re-verification.")
     ctx: dict[str, Any] = {
         "test_kind": kind,
-        "upgraded_from": upgraded_from,
+        "upgraded_from": _cap(before) if kind == "upgrade" else None,
         "verified_before": before.value if before else None,
         "level_note": note,
+        "pass_mark": PASS_MARK,
     }
-    if assessment.status == "completed" and assessment.assessed_level is not None:
-        after = assessment.assessed_level
-        after_diff = DIFFICULTY_BY_LEVEL[after]
-        if before_diff is not None:
-            if after_diff > before_diff:
-                change, outcome = "up", f"Level upgraded: your verified {skill} level went from {_cap(before)} to {_cap(after)}."
-            elif after_diff < before_diff:
-                change, outcome = "down", f"Your verified {skill} level went from {_cap(before)} to {_cap(after)}."
-            else:
-                change, outcome = "same", f"Your verified {skill} level stays {_cap(after)}."
-        elif claimed is None:
-            change, outcome = "new", f"Verified at {_cap(after)}."
-        elif after_diff > claimed_diff:
-            change, outcome = "up", f"Level upgraded: verified at {_cap(after)}, above your claimed {_cap(claimed)}."
-        elif after_diff < claimed_diff:
-            change, outcome = "down", f"Verified at {_cap(after)}, one level below your claimed {_cap(claimed)}."
-        else:
-            change, outcome = "same", f"Verified at {_cap(after)}, matching your claimed level."
-        ctx.update({"level_change": change, "outcome_note": outcome})
     return ctx
 
 
@@ -471,7 +499,7 @@ def _view(assessment: SkillAssessment, item: SkillAssessmentItem | None = None) 
         "claimed_level": assessment.claimed_level.value if assessment.claimed_level else None,
         "level": DIFFICULTY_LABEL[assessment.current_difficulty],  # every question is at this level
         "question_number": len(assessment.items),
-        "total_questions": MAX_QUESTIONS,
+        "total_questions": assessment.question_count or MAX_QUESTIONS,
         **level_context(assessment),
     }
     if item is not None:
@@ -489,9 +517,18 @@ def _view(assessment: SkillAssessment, item: SkillAssessmentItem | None = None) 
             {
                 "assessed_level": assessment.assessed_level.value if assessment.assessed_level else None,
                 "score": assessment.score,
-                "correct_count": sum(1 for i in assessment.items if (i.score or 0) >= 1),
-                "passed": float(assessment.score or 0) >= PASS_SCORE,
+                "proficiency_score": assessment.proficiency_score,
+                "correct_count": assessment.correct_count
+                if assessment.correct_count is not None
+                else sum(1 for i in assessment.items if (i.score or 0) >= 1),
+                "question_count": assessment.question_count or len(assessment.items),
+                "passed": assessment.passed if assessment.passed is not None
+                else float(assessment.score or 0) >= PASS_SCORE,
+                "pass_mark": assessment.pass_mark or PASS_MARK,
                 "pass_score": PASS_SCORE,
+                "confidence": assessment.p_at_or_above,
+                "scoring_method": assessment.scoring_method or "pass_mark",
+                "outcome_note": _outcome_note(assessment),
                 "upgrade_to": upgrade_offer(assessment),
                 "weaknesses": clean_weaknesses(assessment.weaknesses),
                 "per_question": [
@@ -526,25 +563,30 @@ def start(
 ) -> dict[str, Any]:
     """Start a test at the claimed level, or at ``level`` when given (e.g. the
     harder test offered after a very high score)."""
+    from app.services.skill_evidence import experience_level  # noqa: PLC0415
+
     profile = _profile(db, user_id)
     ps = _profile_skill(profile, skill_name)
     target = parse_level(level) if level else None
     if level and target is None:
-        raise AssessmentError("Level must be beginner, intermediate or advanced.", 422)
+        raise AssessmentError("Level must be beginner, intermediate, advanced or expert.", 422)
     # one assessment at a time per user
     for running in db.scalars(
         select(SkillAssessment).where(SkillAssessment.profile_id == profile.id, SkillAssessment.status == "in_progress")
     ).all():
         running.status = "abandoned"
-    claimed = ps.proficiency_level or ProficiencyLevel.INTERMEDIATE
+    from_experience = experience_level(ps.experience_months)
+    default = ps.assessed_proficiency_level or from_experience or ProficiencyLevel.INTERMEDIATE
     assessment = SkillAssessment(
         profile_id=profile.id,
         skill_id=ps.skill_id,
         conversation_id=conversation_id,
-        claimed_level=ps.proficiency_level,
+        claimed_level=from_experience,  # the level experience implied when the test started (history)
         verified_before=ps.assessed_proficiency_level,
         status="in_progress",
-        current_difficulty=target or DIFFICULTY_BY_LEVEL.get(claimed, 2),
+        current_difficulty=target or DIFFICULTY_BY_LEVEL[default],
+        question_count=MAX_QUESTIONS,
+        pass_mark=PASS_MARK,
     )
     db.add(assessment)
     db.flush()
@@ -596,10 +638,10 @@ def answer(db: Session, user_id: UUID, assessment_id: UUID, text: str) -> dict[s
         "last_feedback": item.explanation,
     }
 
-    if len(assessment.items) >= MAX_QUESTIONS:
-        _complete(db, profile, assessment)
+    if len(assessment.items) >= (assessment.question_count or MAX_QUESTIONS):
+        out = _complete(db, profile, assessment)
         db.commit()
-        return {**_view(assessment), **graded_view}
+        return {**_view(assessment), **graded_view, "outcome_note": out.note, "level_change": out.change}
 
     try:
         next_item = _next_question(db, assessment, assessment.skill.name)
@@ -610,25 +652,46 @@ def answer(db: Session, user_id: UUID, assessment_id: UUID, text: str) -> dict[s
     return {**_view(assessment, next_item), **graded_view}
 
 
-def _complete(db: Session, profile: Profile, assessment: SkillAssessment) -> None:
-    target = assessment.current_difficulty
-    level, overall, passed = final_level(assessment.items, target)
+def _outcome_note(assessment: SkillAssessment) -> str | None:
+    """Short outcome for history views (the full rule-based note is returned
+    with the answer that completes the test)."""
+    if assessment.status != "completed":
+        return None
+    lvl = assessment.assessed_level
+    return f"Verified level after this test: {_cap(lvl) if lvl else 'not verified'}."
+
+
+def _complete(db: Session, profile: Profile, assessment: SkillAssessment) -> Outcome:
+    tested = assessment.current_difficulty
+    params = irt.load_params()
+    result = irt.score_attempt(attempt_responses(assessment.items), tested, params)
     ps_row = next((p for p in profile.skills or [] if p.skill_id == assessment.skill_id), None)
-    claimed_diff = DIFFICULTY_BY_LEVEL.get(assessment.claimed_level or ProficiencyLevel.INTERMEDIATE, 2)
-    earlier = ps_row.assessed_proficiency_level if ps_row is not None else None
-    if not passed and target > claimed_diff and earlier is not None:
-        # a failed upgrade test never undoes a level verified earlier
-        if DIFFICULTY_BY_LEVEL.get(earlier, 1) > DIFFICULTY_BY_LEVEL[level]:
-            level = earlier
+    skill = assessment.skill.name if assessment.skill else "this skill"
+    current = ps_row.assessed_proficiency_level if ps_row is not None else assessment.verified_before
+    failed = ps_row.failed_attempts_at_level if ps_row is not None else 0
+    out = decide(current, failed or 0, tested, result, params, skill)
     now = datetime.now(timezone.utc)
     assessment.status = "completed"
-    assessment.assessed_level = level
-    assessment.score = overall
+    assessment.assessed_level = out.level
+    assessment.score = round(result.correct / result.asked, 3) if result.asked else 0.0
+    assessment.correct_count = result.correct
+    assessment.question_count = result.asked
+    assessment.pass_mark = PASS_MARK
+    assessment.passed = result.passed
+    assessment.proficiency_score = result.proficiency_score
+    assessment.theta = None if result.method != "irt" else result.theta
+    assessment.p_at_or_above = None if result.method != "irt" else result.p_at_or_above
+    assessment.scoring_method = result.method
     assessment.completed_at = now
     if ps_row is not None:
-        ps_row.assessed_proficiency_level = level
+        ps_row.assessed_proficiency_level = out.level
+        ps_row.failed_attempts_at_level = out.failed_attempts
+        # the latest result counts: its score and assessment are what the profile shows
+        ps_row.verified_score = result.proficiency_score
+        ps_row.verified_assessment_id = assessment.id
         ps_row.assessed_at = now
         ps_row.assessment_weaknesses = clean_weaknesses(assessment.weaknesses)
+    return out
 
 
 def abandon(db: Session, user_id: UUID, assessment_id: UUID) -> dict[str, Any]:

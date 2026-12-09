@@ -1,6 +1,7 @@
 import json
 import time
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -17,9 +18,20 @@ _IDEMPOTENCY_STORE: dict[str, tuple[float, int, dict[str, str], bytes]] = {}
 _IDEMPOTENCY_TTL = 300.0
 
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # Only runs under a real server (TestClient without `with` skips it).
+    if get_settings().ranking_warmup:
+        from app.services.ranking import warmup
+
+        warmup.start()
+    yield
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     application = FastAPI(
+        lifespan=_lifespan,
         title="JobRec API",
         description="Job recommendation platform API",
         version="0.1.0",

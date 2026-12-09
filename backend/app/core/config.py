@@ -63,7 +63,15 @@ class Settings(BaseSettings):
     exploration_rate: float = 0.1667  # 1-in-6 feed slots
     transfer_similarity_threshold: float = 0.65
 
-    # ---- Contextual bandit / RL exploration ----
+    # ---- M4 master switch: learned personalisation weights, skill affinities,
+    # exploration and bandit online updates. Off: the feed is ranked by the
+    # learned criteria/conjoint models only, and feedback/interactions are
+    # stored without changing any weights. Overrides the bandit_* flags.
+    personalization_enabled: bool = False
+    # load the ranking models in a background thread at server start
+    ranking_warmup: bool = True
+
+    # ---- Contextual bandit / RL exploration (only when personalization_enabled) ----
     bandit_enabled: bool = True
     bandit_exploration_policy: str = "linucb"  # "random" | "linucb"
     bandit_alpha: float = 0.8

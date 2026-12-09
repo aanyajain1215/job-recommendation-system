@@ -797,6 +797,7 @@ class ContentRecommender:
                 category=js.skill.category,
                 is_required=js.is_required,
                 importance_weight=float(js.importance_weight),
+                required_proficiency=getattr(js, "required_proficiency", None),
             )
             for js in (job.skills or [])
             if js.skill is not None and js.skill.name

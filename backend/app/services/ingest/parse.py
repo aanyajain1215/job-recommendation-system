@@ -45,9 +45,32 @@ _SALARY_K_RE = re.compile(
     re.IGNORECASE,
 )
 _SALARY_SIGNAL_RE = re.compile(r"salary|compensation|\bpay\b|\bctc\b|stipend|[$₹€£]|\brs\b|\b$rs\b|\busd\b|\beur\b|\bgbp\b", re.IGNORECASE)
-_YEARS_EXP_RE = re.compile(r"(\d+)\+?\s*(?:years?|yrs)\s*(?:of\s+)?experience", re.IGNORECASE)
-_YEARS_RANGE_RE = re.compile(r"(\d+)\s*(?:[-–—]|to)\s*\d+\s*(?:years?|yrs)", re.IGNORECASE)
-_YEARS_SIMPLE_RE = re.compile(r"(\d+)\+?\s*(?:years?|yrs)", re.IGNORECASE)
+# Years of EXPERIENCE only. A bare "N years" is not enough: postings also say
+# "must be 18 years or older", "serving clients for 100 years", "a 2 year
+# contract". Each pattern needs an experience/work cue, ages are excluded, and
+# anything above MAX_YEARS_REQUIRED is not an experience requirement.
+MAX_YEARS_REQUIRED = 30
+_YRS = r"(?:years?|yrs?)['’]?"
+_NOT_AGE = r"(?!\s*(?:of\s+age|old|or\s+(?:older|above|over)|and\s+(?:older|above|over)))"
+_EXP_CUE = r"(?:experience|exp\b|work(?:ing)?\b|industry|background|hands[\s-]on|professional|employment)"
+_YEARS_EXP_RE = re.compile(  # "5+ years of (relevant professional) experience", "3 yrs' exp"
+    rf"(?<![\d.])(\d{{1,2}})(?:\.\d)?\s*(?:\+|plus)?\s*(?:[-–—]|to)?\s*(?:\d{{1,2}}\s*)?\+?\s*{_YRS}{_NOT_AGE}"
+    rf"\s*(?:of\s+)?(?:[\w/&.+#-]+\s+){{0,4}}?{_EXP_CUE}",
+    re.IGNORECASE,
+)
+_YEARS_EXP_BEFORE_RE = re.compile(  # "experience of 5-7 years", "experience: minimum 3 years"
+    rf"\bexp(?:erience)?\b\s*(?:of|:|-|–)?\s*(?:at\s+least|minimum(?:\s+of)?|min\.?)?\s*(\d{{1,2}})"
+    rf"\s*(?:\+|(?:[-–—]|to)\s*\d{{1,2}})?\s*{_YRS}{_NOT_AGE}",
+    re.IGNORECASE,
+)
+_YEARS_MIN_RE = re.compile(  # "at least 3 years in a similar role"
+    rf"\b(?:at\s+least|minimum(?:\s+of)?|min\.?)\s*(\d{{1,2}})\s*\+?\s*{_YRS}{_NOT_AGE}",
+    re.IGNORECASE,
+)
+_YEARS_WORKED_RE = re.compile(  # "worked closely for 3 years"
+    rf"\b(?:work(?:ed|ing)?|experienced?)\b[^.\n]{{0,40}}?\bfor\s+(\d{{1,2}})\s*\+?\s*{_YRS}{_NOT_AGE}",
+    re.IGNORECASE,
+)
 
 
 def _to_int(num: str, k: str | None) -> int:
@@ -117,13 +140,18 @@ def parse_location(raw: str | None) -> str | None:
 
 
 def parse_years(text: str) -> float | None:
-    """'3+ years of experience' → 3.0; '5-7 years' → 5.0 (band floor)."""
+    """'3+ years of experience' → 3.0; 'experience of 5-7 years' → 5.0 (band floor).
+
+    Only numbers tied to experience count; ages ("18 years or older") and
+    values above MAX_YEARS_REQUIRED are ignored.
+    """
     if not text:
         return None
-    for pattern in (_YEARS_EXP_RE, _YEARS_RANGE_RE, _YEARS_SIMPLE_RE):
-        m = pattern.search(text)
-        if m:
-            return float(m.group(1))
+    for pattern in (_YEARS_EXP_RE, _YEARS_EXP_BEFORE_RE, _YEARS_MIN_RE, _YEARS_WORKED_RE):
+        for m in pattern.finditer(text):
+            value = float(m.group(1))
+            if value <= MAX_YEARS_REQUIRED:
+                return value
     return None
 
 

@@ -408,23 +408,26 @@ def _assessment_turn(db: Session, conv: CopilotConversation, ctx: AgentContext, 
     if view.get("last_feedback"):
         head += f" {view['last_feedback']}"
     if view["status"] == "completed":
-        pct = round(100 * float(view["score"] or 0))
-        outcome = "passed" if view.get("passed") else f"below the {round(100 * view.get('pass_score', 0.6))}% pass mark"
+        outcome = "passed" if view.get("passed") else "not passed"
+        score = view.get("proficiency_score")
+        verified = view.get("assessed_level")
         reply = (
             f"{head}\n\nAssessment complete: {view['skill']} at {str(view['level']).capitalize()} level, "
-            f"{view.get('correct_count', 0)}/{view['total_questions']} correct ({pct}%, {outcome}). "
-            f"Verified level: {str(view['assessed_level']).capitalize()}."
+            f"{view.get('correct_count', 0)}/{view['total_questions']} correct ({outcome}; "
+            f"pass standard {view.get('pass_mark', 5)}/{view['total_questions']})."
+            + (f" Proficiency score: {round(score)}/100." if score is not None else "")
+            + f" Verified level: {str(verified).capitalize() if verified else 'not verified'}."
         )
         if view.get("outcome_note"):
             reply += f" {view['outcome_note']}"
         if view.get("weaknesses"):
             reply += " Work on: " + ", ".join(view["weaknesses"][:4]) + "."
-        reply += " Your matches and roadmaps now use the verified level."
+        reply += " Your matches and roadmaps now use this result."
         if view.get("upgrade_to"):
             up = str(view["upgrade_to"]).capitalize()
             reply += (
-                f"\n\nExcellent score! You look ready for a harder test. "
-                f"Reply yes to start the {up} {view['skill']} test now."
+                f"\n\nPassed! Want to try the next level? Reply yes to start the {up} {view['skill']} test "
+                "(not passing it never lowers your current level)."
             )
         card = {"type": "assessment_result", **view}
     else:

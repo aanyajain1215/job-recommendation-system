@@ -56,9 +56,25 @@ PREFERRED_MARKERS = (
 )
 
 
-# Skill surfaces that are also everyday words: matched case-sensitively.
+# Skill surfaces that are also everyday words or abbreviations: matched against
+# the ORIGINAL text with a stricter, case-sensitive pattern, whichever source
+# (YAML or the DB alias table) supplied the alias. A résumé is a "CV", "the
+# rest of", "next steps", "5 PM", "DL" = driving licence, "ml" = millilitres.
+_B = r"(?<![A-Za-z0-9+.#-])"
+_E = r"(?![A-Za-z0-9+#-])"
 _CASE_SENSITIVE_SURFACES: dict[str, str] = {
-    "go": r"(?<![A-Za-z0-9+.#-])Go(?![A-Za-z0-9+.#-])(?!\s+(?:to|live|ahead|beyond|through|getter)\b)",
+    "go": _B + r"Go(?![A-Za-z0-9+.#-])(?!\s+(?:to|live|ahead|beyond|through|getter)\b)",
+    "next": _B + r"Next(?=\s*\.?\s*js\b)",                   # bare "next" is never Next.js
+    "rest": _B + r"(?:REST(?:ful)?|[Rr]estful)" + _E,
+    "cv": _B + r"CV(?=\s*(?:/|,|&|and)\s*(?:NLP|ML|DL|AI|[Dd]eep [Ll]earning)\b|\s+(?:model|pipeline|engineer|research))",
+    "pm": _B + r"PM" + _E + r"(?<!\d\sPM)(?<!\dPM)(?!\s*(?:IST|EST|PST|GMT|UTC)\b)",
+    "dl": _B + r"DL(?=\s*(?:/|,|&|and)\s*(?:ML|NLP|AI)\b|\s+(?:model|framework|engineer))",
+    "ml": _B + r"ML" + _E,
+    "ds": _B + r"DS(?=\s*(?:&|and|/)\s*A(?:lgo|\b))",         # "DS & Algo", "DS/A"
+    "ts": _B + r"TS" + _E,
+    "tf": _B + r"TF" + _E,
+    "node": _B + r"[Nn]ode(?=\s*\.?\s*js\b)|" + _B + r"Node" + _E + r"(?=\s*(?:/|,|and)\s*(?:Express|React|npm))",
+    "jest": _B + r"Jest" + _E,
 }
 
 
