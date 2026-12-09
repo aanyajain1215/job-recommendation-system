@@ -226,7 +226,7 @@ function MessageBubble({ message, onPick }: { message: UiMessage; onPick?: (answ
   }
   return (
     <div className="flex items-start gap-2.5">
-      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-400 to-cyan-600 text-zinc-950 shadow-md shadow-teal-500/10">
+      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-950 shadow-md shadow-teal-500/10">
         <Bot className="h-4 w-4" />
       </div>
       <div className="min-w-0 flex-1">
@@ -243,7 +243,7 @@ function MessageBubble({ message, onPick }: { message: UiMessage; onPick?: (answ
 function TypingIndicator({ label }: { label: string }) {
   return (
     <div className="flex items-start gap-2.5" role="status" aria-live="polite">
-      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-400 to-cyan-600 text-zinc-950">
+      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-950">
         <Bot className="h-4 w-4" />
       </div>
       <div className="rounded-2xl rounded-tl-md border border-zinc-800/80 bg-zinc-900/70 px-4 py-3">
@@ -673,7 +673,7 @@ function CopilotView() {
     return (
       <div className="mx-auto max-w-lg px-4 py-20 text-center">
         <Bot className="mx-auto h-10 w-10 text-zinc-600" />
-        <h1 className="mt-4 text-xl font-bold text-zinc-100">Career Copilot is for job seekers</h1>
+        <h1 className="mt-4 text-xl font-semibold text-zinc-100">Career Copilot is for job seekers</h1>
         <p className="mt-2 text-sm text-zinc-400">
           The copilot works with a seeker&apos;s profile, matches and saved jobs. Sign in with a
           job-seeker account to use it.
@@ -714,7 +714,7 @@ function CopilotView() {
         type="button"
         onClick={runDigest}
         disabled={!!pending}
-        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-200 transition-colors hover:bg-amber-500/15 disabled:opacity-50"
+        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-300 transition-colors hover:bg-amber-500/15 disabled:opacity-50"
       >
         {pending === "digest" ? (
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -857,11 +857,11 @@ function CopilotView() {
           >
             <PanelLeft className="h-4 w-4" />
           </button>
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-400 to-cyan-600 text-zinc-950 shadow-md shadow-teal-500/10">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-950 shadow-md shadow-teal-500/10">
             <Bot className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-bold text-zinc-100">Career Copilot</h1>
+            <h1 className="truncate text-sm font-semibold text-zinc-100">Career Copilot</h1>
             <p className="truncate text-[11px] text-zinc-500">
               {pending ? "typing…" : activeTitle}
             </p>
@@ -892,11 +892,11 @@ function CopilotView() {
             <div className="mx-auto flex max-w-2xl flex-col items-center py-8 text-center sm:py-14">
               <div className="relative">
                 <div className="absolute inset-0 rounded-full bg-teal-500/20 blur-2xl" />
-                <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-400 to-cyan-600 text-zinc-950 shadow-lg shadow-teal-500/20">
+                <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-950 shadow-lg shadow-teal-500/20">
                   <Bot className="h-8 w-8" />
                 </div>
               </div>
-              <h2 className="mt-5 text-2xl font-bold tracking-tight text-zinc-100">
+              <h2 className="mt-5 text-2xl font-semibold tracking-tight text-zinc-100">
                 Your Career Copilot
               </h2>
               <p className="mt-2 max-w-md text-sm text-zinc-400">
@@ -910,7 +910,7 @@ function CopilotView() {
                     type="button"
                     onClick={() => void send(p)}
                     disabled={busy}
-                    className="rounded-full border border-zinc-800 bg-zinc-900/60 px-3.5 py-2 text-left text-xs font-medium text-zinc-300 transition-colors hover:border-teal-500/50 hover:bg-teal-500/5 hover:text-teal-200 disabled:opacity-50"
+                    className="rounded-full border border-zinc-800 bg-zinc-900/60 px-3.5 py-2 text-left text-xs font-medium text-zinc-300 transition-colors hover:border-teal-500/50 hover:bg-teal-500/5 hover:text-teal-300 disabled:opacity-50"
                   >
                     {p}
                   </button>
@@ -920,7 +920,7 @@ function CopilotView() {
                 type="button"
                 onClick={runDigest}
                 disabled={busy}
-                className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 hover:text-amber-200 disabled:opacity-50"
+                className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 hover:text-amber-300 disabled:opacity-50"
               >
                 <Sun className="h-3.5 w-3.5 text-amber-400" /> Or get today&apos;s top matches
               </button>
@@ -960,7 +960,7 @@ function CopilotView() {
                   type="button"
                   onClick={() => setError(null)}
                   aria-label="Dismiss error"
-                  className="text-rose-300/70 hover:text-rose-200"
+                  className="text-rose-300/70 hover:text-rose-300"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>

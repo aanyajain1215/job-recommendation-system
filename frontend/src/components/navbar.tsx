@@ -1,235 +1,185 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import {
-  Bot,
-  Briefcase,
-  Bookmark,
-  Building2,
-  Compass,
-  FileText,
-  LayoutDashboard,
-  LogOut,
-  Menu,
-  PlusCircle,
-  Route,
-  ShieldCheck,
-  Sparkles,
-  User as UserIcon,
-  X,
-} from "lucide-react";
+import { LogOut, Menu, Plus, X } from "lucide-react";
+import { Wordmark } from "@/components/brand-mark";
 
-function navLinkClass(active: boolean, tone: "teal" | "rose" = "teal") {
-  if (active) {
-    const activeColor = tone === "rose" ? "text-rose-400" : "text-teal-500";
-    return `inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-zinc-900 px-2.5 text-[13px] font-semibold ${activeColor} shadow-xs ring-1 ring-zinc-800/80 transition-colors`;
-  }
-  return "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-medium text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-100 transition-colors";
+type NavItem = { href: string; label: string; match: (p: string) => boolean };
+
+const SEEKER_NAV: NavItem[] = [
+  { href: "/jobs", label: "Find jobs", match: (p) => p.startsWith("/jobs") },
+  { href: "/recommendations", label: "Matches", match: (p) => p === "/recommendations" },
+  { href: "/copilot", label: "Copilot", match: (p) => p === "/copilot" },
+  { href: "/careers", label: "Careers", match: (p) => p === "/careers" || p.startsWith("/roadmap") },
+  { href: "/saved", label: "Saved", match: (p) => p === "/saved" },
+  { href: "/profile", label: "Profile", match: (p) => p === "/profile" },
+];
+
+const EMPLOYER_NAV: NavItem[] = [
+  { href: "/hiring", label: "Overview", match: (p) => p === "/hiring" },
+  { href: "/hiring/postings", label: "Postings", match: (p) => p.startsWith("/hiring/postings") },
+  { href: "/hiring/company", label: "Company", match: (p) => p === "/hiring/company" },
+];
+
+const PUBLIC_NAV: NavItem[] = [
+  { href: "/jobs", label: "Find jobs", match: (p) => p.startsWith("/jobs") },
+];
+
+const ADMIN_NAV: NavItem[] = [
+  { href: "/admin", label: "Console", match: (p) => p === "/admin" },
+  { href: "/jobs", label: "Listings", match: (p) => p.startsWith("/jobs") },
+];
+
+const ROLE_LABEL: Record<string, string> = {
+  employer: "Employer",
+  admin: "Admin",
+  job_seeker: "Job seeker",
+};
+
+function initials(first?: string | null, last?: string | null, email?: string) {
+  const a = (first || "").trim()[0];
+  const b = (last || "").trim()[0];
+  if (a) return `${a}${b ?? ""}`.toUpperCase();
+  return (email || "?")[0].toUpperCase();
 }
 
 export function Navbar() {
   const pathname = usePathname();
   const { user, logout, isLoading } = useAuth();
-  const [mobileOpen, setMobileOpen] = useState(false);
+  // The menu remembers the path it was opened on, so navigating closes it.
+  const [openOnPath, setOpenOnPath] = useState<string | null>(null);
+  const mobileOpen = openOnPath === pathname;
 
-  useEffect(() => {
-    setMobileOpen(false);
-  }, [pathname]);
+  const items =
+    user?.role === "employer"
+      ? EMPLOYER_NAV
+      : user?.role === "job_seeker"
+        ? SEEKER_NAV
+        : user?.role === "admin"
+          ? ADMIN_NAV
+          : PUBLIC_NAV;
 
-  const getRoleBadge = (role: string) => {
-    switch (role) {
-      case "employer":
-        return (
-          <span className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-indigo-500/10 px-2.5 text-[11px] font-semibold text-indigo-400 ring-1 ring-inset ring-indigo-500/30">
-            <Building2 className="h-3 w-3 shrink-0" />
-            Employer
-          </span>
-        );
-      case "admin":
-        return (
-          <span className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-rose-500/10 px-2.5 text-[11px] font-semibold text-rose-400 ring-1 ring-inset ring-rose-500/30">
-            Admin
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-teal-500/10 px-2.5 text-[11px] font-semibold text-teal-400 ring-1 ring-inset ring-teal-500/30">
-            <Sparkles className="h-3 w-3 shrink-0" />
-            Job Seeker
-          </span>
-        );
-    }
-  };
-
-  const renderNavLinks = (mobile = false) => {
-    const linkExtra = mobile ? " w-full justify-start h-10 px-3 text-sm" : "";
-
-    if (user?.role === "employer") {
-      return (
-        <>
-          <Link href="/hiring" className={`${navLinkClass(pathname === "/hiring")}${linkExtra}`}>
-            <LayoutDashboard className="h-4 w-4 shrink-0" />
-            Hiring
-          </Link>
-          <Link
-            href="/hiring/postings"
-            className={`${navLinkClass(pathname.startsWith("/hiring/postings"))}${linkExtra}`}
-          >
-            <FileText className="h-4 w-4 shrink-0" />
-            Postings
-          </Link>
-          <Link
-            href="/hiring/company"
-            className={`${navLinkClass(pathname === "/hiring/company")}${linkExtra}`}
-          >
-            <Building2 className="h-4 w-4 shrink-0" />
-            Company
-          </Link>
-          <Link
-            href="/jobs/new"
-            className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-teal-500 px-3 text-[13px] font-semibold text-zinc-950 shadow-sm shadow-teal-500/20 hover:bg-teal-400 active:scale-[0.98] transition-all ${
-              mobile ? "w-full justify-center h-10 mt-1" : "ml-1.5"
-            }`}
-          >
-            <PlusCircle className="h-4 w-4 shrink-0" />
-            Post a job
-          </Link>
-        </>
-      );
-    }
-
-    if (user?.role === "job_seeker") {
-      return (
-        <>
-          <Link href="/jobs" className={`${navLinkClass(pathname.startsWith("/jobs"))}${linkExtra}`}>
-            <Compass className="h-3.5 w-3.5 shrink-0" />
-            Find Jobs
-          </Link>
-          <Link
-            href="/recommendations"
-            className={`${navLinkClass(pathname === "/recommendations")}${linkExtra}`}
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-teal-400" />
-            AI Matches
-          </Link>
-          <Link href="/copilot" className={`${navLinkClass(pathname === "/copilot")}${linkExtra}`}>
-            <Bot className="h-3.5 w-3.5 shrink-0 text-teal-400" />
-            Copilot
-          </Link>
-          <Link href="/careers" className={`${navLinkClass(pathname === "/careers")}${linkExtra}`}>
-            <Route className="h-3.5 w-3.5 shrink-0" />
-            Careers
-          </Link>
-          <Link href="/saved" className={`${navLinkClass(pathname === "/saved")}${linkExtra}`}>
-            <Bookmark className="h-3.5 w-3.5 shrink-0" />
-            Saved
-          </Link>
-          <Link href="/profile" className={`${navLinkClass(pathname === "/profile")}${linkExtra}`}>
-            <UserIcon className="h-3.5 w-3.5 shrink-0" />
-            Profile
-          </Link>
-        </>
-      );
-    }
-
-    return (
-      <>
-        <Link href="/jobs" className={`${navLinkClass(pathname.startsWith("/jobs"))}${linkExtra}`}>
-          <Compass className="h-3.5 w-3.5 shrink-0" />
-          Find Jobs
-        </Link>
-        {user?.role === "admin" && (
-          <Link href="/admin" className={`${navLinkClass(pathname === "/admin", "rose")}${linkExtra}`}>
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-            Admin
-          </Link>
-        )}
-      </>
-    );
-  };
+  const displayName = user?.profile?.first_name || user?.email.split("@")[0];
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-        {/* Left: Brand + Desktop Navigation */}
-        <div className="flex min-w-0 items-center gap-4 xl:gap-6">
-          <Link href="/" className="flex shrink-0 items-center gap-2.5 group whitespace-nowrap">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-teal-400 to-cyan-600 text-zinc-950 font-bold shadow-md shadow-teal-500/10 transition-transform group-hover:scale-105">
-              <Briefcase className="h-5 w-5 text-zinc-950" />
-            </div>
-            <span className="flex items-center gap-1.5 text-lg font-bold tracking-tight text-zinc-100 whitespace-nowrap">
-              JobRec
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-teal-400 animate-pulse" />
-            </span>
+    <header className="sticky top-0 z-40 w-full border-b border-zinc-800 bg-zinc-950/85 backdrop-blur-md">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
+        <div className="flex min-w-0 items-center gap-8">
+          <Link href="/" className="shrink-0" aria-label="JobRec home">
+            <Wordmark />
           </Link>
 
-          <nav className="hidden lg:flex items-center gap-0.5">{renderNavLinks(false)}</nav>
+          <nav className="hidden h-16 items-stretch gap-1 lg:flex">
+            {items.map((item) => {
+              const active = item.match(pathname);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`relative flex items-center px-2.5 text-sm transition-colors ${
+                    active ? "font-semibold text-zinc-100" : "font-normal text-zinc-500 hover:text-zinc-100"
+                  }`}
+                >
+                  {item.label}
+                  {active && <span className="absolute inset-x-2.5 -bottom-px h-[2px] rounded-full bg-zinc-100" />}
+                </Link>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Right: Auth status + Mobile Toggle */}
         <div className="flex shrink-0 items-center gap-2">
           {isLoading ? (
-            <div className="h-8 w-28 animate-pulse rounded-lg bg-zinc-800" />
+            <div className="h-8 w-28 animate-pulse rounded-full bg-zinc-800" />
           ) : user ? (
-            <div className="flex items-center gap-2">
-              <div className="hidden sm:flex items-center">{getRoleBadge(user.role)}</div>
+            <>
+              {user.role === "employer" && (
+                <Link
+                  href="/jobs/new"
+                  className="mr-1 hidden h-8 items-center gap-1.5 rounded-full bg-zinc-100 px-3.5 text-[13px] font-medium text-zinc-950 transition-colors hover:bg-zinc-300 sm:inline-flex"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Post a job
+                </Link>
+              )}
 
               <Link
                 href={user.role === "employer" ? "/hiring" : "/dashboard"}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 text-xs font-medium text-zinc-200 hover:border-zinc-700 hover:text-zinc-100 transition-colors"
+                className="group flex items-center gap-2.5 rounded-full py-1 pl-1 pr-3 transition-colors hover:bg-zinc-800/60"
               >
-                <UserIcon className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                <span className="max-w-[120px] truncate">
-                  {user.profile?.first_name ? user.profile.first_name : user.email.split("@")[0]}
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-100 text-[11px] font-semibold text-zinc-950">
+                  {initials(user.profile?.first_name, user.profile?.last_name, user.email)}
+                </span>
+                <span className="hidden flex-col leading-tight sm:flex">
+                  <span className="max-w-[140px] truncate text-[13px] font-medium text-zinc-100">{displayName}</span>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                    {ROLE_LABEL[user.role] ?? user.role}
+                  </span>
                 </span>
               </Link>
 
               <button
                 onClick={logout}
-                title="Sign Out"
-                aria-label="Sign Out"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 hover:border-zinc-700 transition-colors"
+                title="Sign out"
+                aria-label="Sign out"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-800/60 hover:text-zinc-100"
               >
-                <LogOut className="h-3.5 w-3.5" />
+                <LogOut className="h-4 w-4" />
               </button>
-            </div>
+            </>
           ) : (
-            <div className="flex items-center gap-2">
+            <>
               <Link
                 href="/login"
-                className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg px-3 text-sm font-medium text-zinc-300 hover:bg-zinc-900/60 hover:text-zinc-100 transition-colors"
+                className="inline-flex h-8 items-center rounded-full px-3 text-sm font-normal text-zinc-400 transition-colors hover:text-zinc-100"
               >
-                Sign In
+                Sign in
               </Link>
               <Link
                 href="/register"
-                className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-teal-500 px-3.5 text-sm font-semibold text-zinc-950 shadow-sm shadow-teal-500/20 hover:bg-teal-400 active:scale-[0.98] transition-all"
+                className="inline-flex h-8 items-center rounded-full bg-zinc-100 px-4 text-sm font-medium text-zinc-950 transition-colors hover:bg-zinc-300"
               >
-                Get Started
+                Get started
               </Link>
-            </div>
+            </>
           )}
 
           <button
             type="button"
-            onClick={() => setMobileOpen((o) => !o)}
+            onClick={() => setOpenOnPath(mobileOpen ? null : pathname)}
             aria-label="Toggle navigation menu"
             aria-expanded={mobileOpen}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900/70 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 lg:hidden"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-100 lg:hidden"
           >
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
         </div>
       </div>
 
-      {/* Mobile / Tablet Drawer */}
       {mobileOpen && (
-        <div className="border-t border-zinc-800/80 bg-zinc-950 px-4 py-3 lg:hidden">
-          {user && <div className="mb-2.5 sm:hidden">{getRoleBadge(user.role)}</div>}
-          <nav className="flex flex-col gap-1">{renderNavLinks(true)}</nav>
+        <div className="border-t border-zinc-800 bg-zinc-950 px-4 py-2 lg:hidden">
+          <nav className="flex flex-col">
+            {items.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`border-b border-zinc-800 py-3 text-[15px] last:border-0 ${
+                  item.match(pathname) ? "font-semibold text-zinc-100" : "font-normal text-zinc-400"
+                }`}
+              >
+                {item.label}
+              </Link>
+            ))}
+            {user?.role === "employer" && (
+              <Link href="/jobs/new" className="py-3 text-[15px] font-semibold text-zinc-100">
+                Post a job
+              </Link>
+            )}
+          </nav>
         </div>
       )}
     </header>

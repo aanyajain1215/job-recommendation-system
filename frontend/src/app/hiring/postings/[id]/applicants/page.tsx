@@ -193,11 +193,11 @@ export default function ApplicantsPage() {
 
       <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+          <div className="eyebrow flex items-center gap-2 [&_svg]:hidden">
             <Users className="h-4 w-4" />
             Applicant pipeline
           </div>
-          <h1 className="mt-1 truncate text-2xl font-bold tracking-tight text-zinc-100 sm:text-3xl">
+          <h1 className="mt-2 truncate text-2xl font-semibold tracking-tight text-zinc-100 sm:text-3xl">
             {loading ? "Loading…" : pipeline?.title ?? "Posting"}
           </h1>
         </div>
@@ -223,25 +223,25 @@ export default function ApplicantsPage() {
               <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-zinc-500">
                 <Users className="h-3.5 w-3.5" /> Total applicants
               </div>
-              <div className="mt-2 text-2xl font-bold text-zinc-100">{pipeline?.total ?? 0}</div>
+              <div className="mt-2 text-2xl font-semibold text-zinc-100">{pipeline?.total ?? 0}</div>
             </div>
             <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4">
               <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-zinc-500">
                 <Calendar className="h-3.5 w-3.5" /> Last 7 days
               </div>
-              <div className="mt-2 text-2xl font-bold text-zinc-100">{pipeline?.recent_7d ?? 0}</div>
+              <div className="mt-2 text-2xl font-semibold text-zinc-100">{pipeline?.recent_7d ?? 0}</div>
             </div>
             <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4">
               <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-zinc-500">
                 <Calendar className="h-3.5 w-3.5" /> Days open
               </div>
-              <div className="mt-2 text-2xl font-bold text-zinc-100">{pipeline?.days_open ?? 0}</div>
+              <div className="mt-2 text-2xl font-semibold text-zinc-100">{pipeline?.days_open ?? 0}</div>
             </div>
             <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4">
               <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-zinc-500">
                 <Gauge className="h-3.5 w-3.5" /> Pace
               </div>
-              <div className="mt-2 text-2xl font-bold text-teal-300">
+              <div className="mt-2 text-2xl font-semibold text-teal-300">
                 {pipeline?.applications_per_day ?? 0}
               </div>
               <div className="text-[11px] text-zinc-500">applicants / day</div>
@@ -414,7 +414,7 @@ export default function ApplicantsPage() {
                       />
 
                       {/* avatar */}
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-400/80 to-cyan-600/80 text-sm font-bold text-zinc-950">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-sm font-semibold text-zinc-950">
                         {initialsOf(name) || "?"}
                       </div>
 

@@ -121,7 +121,7 @@ export default function NewJobPage() {
       </div>
 
       <div className="border-b border-zinc-800/80 pb-6">
-        <h1 className="text-3xl font-bold tracking-tight text-zinc-100 flex items-center gap-2.5">
+        <h1 className="font-display flex items-center gap-2 text-5xl text-zinc-100 [&_svg]:hidden">
           <Building2 className="h-7 w-7 text-indigo-400" />
           Create Structured Job Posting
         </h1>

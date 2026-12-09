@@ -75,11 +75,11 @@ export default function InsightsPage() {
       </Link>
 
       <div className="mt-4">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+        <div className="eyebrow flex items-center gap-2 [&_svg]:hidden">
           <Lightbulb className="h-4 w-4" />
           Insights
         </div>
-        <h1 className="mt-1 truncate text-2xl font-bold tracking-tight text-zinc-100 sm:text-3xl">
+        <h1 className="mt-2 truncate text-2xl font-semibold tracking-tight text-zinc-100 sm:text-3xl">
           {loading ? "Loading…" : insights?.title ?? "Posting"}
         </h1>
       </div>
@@ -103,7 +103,7 @@ export default function InsightsPage() {
             <div className="mt-6 rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6">
               <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
                 <div className={`rounded-xl border ${band.ring} bg-zinc-950/60 p-5 text-center`}>
-                  <div className={`text-5xl font-bold tabular-nums ${band.text}`}>
+                  <div className={`text-5xl font-semibold tabular-nums ${band.text}`}>
                     {Math.round(health.score)}
                     <span className="text-2xl">%</span>
                   </div>
@@ -170,7 +170,7 @@ export default function InsightsPage() {
                     {bench.peer_jobs === 1 ? "" : "s"} (USD, FX-normalised)
                   </div>
 
-                  <div className="mt-3 text-lg font-bold text-zinc-100">
+                  <div className="mt-3 text-lg font-semibold text-zinc-100">
                     {formatSalary(bench.median_min_usd, bench.median_max_usd, "USD") ??
                       "Not enough peer salaries"}
                   </div>
@@ -185,7 +185,7 @@ export default function InsightsPage() {
                       </div>
                       <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-zinc-800">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-teal-500 to-cyan-400"
+                          className="h-full rounded-full bg-zinc-100"
                           style={{ width: `${Math.round(bench.midpoint_percentile)}%` }}
                         />
                       </div>

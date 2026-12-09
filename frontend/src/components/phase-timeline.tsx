@@ -38,7 +38,7 @@ export function PhaseTimeline({
               {pIdx + 1}
             </div>
             <div>
-              <span className="block text-sm font-bold text-zinc-100">{phase.label}</span>
+              <span className="block text-sm font-semibold text-zinc-100">{phase.label}</span>
               <span className="flex items-center gap-1 text-xs text-zinc-400">
                 <Clock className="h-3 w-3" /> ~{phase.est_hours}h · {phase.steps.length} step
                 {phase.steps.length === 1 ? "" : "s"}

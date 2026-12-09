@@ -162,7 +162,7 @@ export default function JobDetailModal({ job, open, onClose }: Props) {
                 {String(job.employment_type || "").replace("_", "-")}
               </span>
             </div>
-            <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-zinc-100 sm:text-3xl">
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-100 sm:text-3xl">
               {job.title}
             </h2>
             <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-zinc-400">
@@ -219,7 +219,7 @@ export default function JobDetailModal({ job, open, onClose }: Props) {
             <div className="w-full space-y-4 lg:w-80 lg:shrink-0">
               <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4">
                 {job.salary_min || job.salary_max ? (
-                  <div className="text-lg font-bold text-zinc-100">
+                  <div className="text-lg font-semibold text-zinc-100">
                     {formatSalary(job.salary_min, job.salary_max, job.salary_currency, job.location)}
                     <span className="ml-1 text-xs font-normal text-zinc-400">/ year</span>
                   </div>

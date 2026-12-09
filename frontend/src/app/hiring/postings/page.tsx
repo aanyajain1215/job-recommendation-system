@@ -133,11 +133,11 @@ export default function PostingsPage() {
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+          <div className="eyebrow flex items-center gap-2 [&_svg]:hidden">
             <FileText className="h-4 w-4" />
             Postings
           </div>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight text-zinc-100">
+          <h1 className="font-display mt-3 text-5xl text-zinc-100">
             Manage your postings
           </h1>
           <p className="mt-1 text-sm text-zinc-400">

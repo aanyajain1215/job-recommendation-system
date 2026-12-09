@@ -69,7 +69,7 @@ export function GapColumns({ gap }: { gap: GapResponse }) {
                 <Icon className={`h-4 w-4 ${col.chip.split(" ").pop()}`} />
                 {col.label}
               </span>
-              <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs font-bold text-zinc-300">
+              <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs font-semibold text-zinc-300">
                 {items.length}
               </span>
             </div>

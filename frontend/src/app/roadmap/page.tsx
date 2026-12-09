@@ -152,7 +152,7 @@ function RoadmapContent() {
   return (
     <div className="min-h-screen bg-zinc-950 pb-20 text-zinc-100">
       {/* Hero */}
-      <div className="relative overflow-hidden border-b border-zinc-800 bg-gradient-to-b from-teal-950/30 via-zinc-950 to-zinc-950 py-10 px-4 sm:px-6 lg:px-8">
+      <div className="relative overflow-hidden border-b border-zinc-800 bg-zinc-950 py-10 px-4 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-5xl">
           <Link
             href={`/gap/${roadmap.job_id}`}
@@ -161,7 +161,7 @@ function RoadmapContent() {
             <ArrowLeft className="h-3.5 w-3.5" /> Skill gap analysis
           </Link>
           <div className="flex items-center gap-2 mb-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-xs font-bold text-teal-300">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-xs font-semibold text-teal-300">
               <Map className="h-3.5 w-3.5" /> Career Roadmap
             </span>
             {roadmap.effort_band && (
@@ -170,7 +170,7 @@ function RoadmapContent() {
               </span>
             )}
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-zinc-100">
+          <h1 className="font-display text-4xl sm:text-5xl text-zinc-100">
             {roadmap.job_title}
           </h1>
           <p className="mt-2 text-sm text-zinc-400 max-w-2xl">{roadmap.summary}</p>
@@ -181,15 +181,15 @@ function RoadmapContent() {
               <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
                 <Clock className="h-3 w-3" /> Total effort
               </span>
-              <p className="mt-1 text-lg font-black text-zinc-100">{roadmap.total_hours}h</p>
+              <p className="mt-1 text-lg font-semibold text-zinc-100">{roadmap.total_hours}h</p>
             </div>
             <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3">
               <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
                 <Sparkles className="h-3 w-3" /> Readiness now
               </span>
-              <p className="mt-1 text-lg font-black text-zinc-300">
+              <p className="mt-1 text-lg font-semibold text-zinc-300">
                 {Math.round(roadmap.readiness_before.value * 100)}%
-                <span className={`ml-1.5 rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase align-middle ${bandChipClass(roadmap.readiness_before.band)}`}>
+                <span className={`ml-1.5 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase align-middle ${bandChipClass(roadmap.readiness_before.band)}`}>
                   {roadmap.readiness_before.band}
                 </span>
               </p>
@@ -198,9 +198,9 @@ function RoadmapContent() {
               <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-teal-400">
                 <Route className="h-3 w-3" /> After roadmap
               </span>
-              <p className="mt-1 text-lg font-black text-teal-300">
+              <p className="mt-1 text-lg font-semibold text-teal-300">
                 {Math.round(roadmap.readiness_after.value * 100)}%
-                <span className={`ml-1.5 rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase align-middle ${bandChipClass(roadmap.readiness_after.band)}`}>
+                <span className={`ml-1.5 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase align-middle ${bandChipClass(roadmap.readiness_after.band)}`}>
                   {roadmap.readiness_after.band}
                 </span>
               </p>
@@ -209,7 +209,7 @@ function RoadmapContent() {
               <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
                 <CheckCircle2 className="h-3 w-3" /> Progress
               </span>
-              <p className="mt-1 text-lg font-black text-zinc-300">
+              <p className="mt-1 text-lg font-semibold text-zinc-300">
                 {doneCount}
                 <span className="text-sm font-semibold text-zinc-500">/{totalCount}</span>
               </p>

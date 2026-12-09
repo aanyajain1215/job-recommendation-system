@@ -22,7 +22,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         {children}
-        <Toaster richColors theme="dark" position="top-right" />
+        <Toaster theme="light" position="bottom-right" toastOptions={{ className: "!rounded-xl !border-zinc-800 !font-sans" }} />
       </AuthProvider>
     </QueryClientProvider>
   );

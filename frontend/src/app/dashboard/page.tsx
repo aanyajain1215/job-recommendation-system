@@ -23,18 +23,9 @@ import {
   ArrowRight,
   Briefcase,
   Building2,
-  CheckCircle,
-  Clock,
-  Compass,
-  ExternalLink,
   FileCheck,
-  FileText,
   PlusCircle,
-  ShieldCheck,
-  Sparkles,
   Trash2,
-  TrendingUp,
-  User as UserIcon,
   Wifi,
   Zap,
 } from "lucide-react";
@@ -42,6 +33,13 @@ import {
 /** Transient live listing (fetched from Adzuna at query time, no DB row). */
 const isLiveJob = (job: JobDetail) =>
   job.source === "adzuna" || job.id.startsWith("adzuna-");
+
+function greeting() {
+  const h = new Date().getHours();
+  if (h < 12) return "Good morning";
+  if (h < 17) return "Good afternoon";
+  return "Good evening";
+}
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -119,31 +117,19 @@ export default function DashboardPage() {
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
       {/* Welcome Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-zinc-800/80 pb-8">
+      <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-3xl font-bold tracking-tight text-zinc-100">
-              Hello,{" "}
-              {profile?.first_name || user.profile?.first_name
-                ? `${profile?.first_name || user.profile?.first_name}`
-                : user.email.split("@")[0]}
-            </h1>
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                user.role === "employer"
-                  ? "bg-indigo-500/10 text-indigo-400 ring-1 ring-indigo-500/30"
-                  : user.role === "admin"
-                  ? "bg-rose-500/10 text-rose-400 ring-1 ring-rose-500/30"
-                  : "bg-teal-500/10 text-teal-300 ring-1 ring-teal-500/30"
-              }`}
-            >
-              {user.role === "employer" ? "Employer" : user.role === "admin" ? "Admin" : "Job Seeker"}
-            </span>
-          </div>
-          <p className="mt-1.5 text-sm text-zinc-400">
+          <p className="eyebrow">
+            {new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
+          </p>
+          <h1 className="font-display mt-3 text-5xl text-zinc-100">
+            {greeting()},{" "}
+            {profile?.first_name || user.profile?.first_name || user.email.split("@")[0]}
+          </h1>
+          <p className="mt-2 text-[15px] text-zinc-400">
             {user.role === "employer"
-              ? "Manage your active job postings and candidate pipelines."
-              : "Track your profile progress, skills, and recommended jobs."}
+              ? "Your postings and candidate pipelines at a glance."
+              : "Here’s where your search stands today."}
           </p>
         </div>
 
@@ -151,35 +137,44 @@ export default function DashboardPage() {
           {user.role === "employer" ? (
             <Link
               href="/jobs/new"
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-500 px-4 py-2 text-sm font-semibold text-white shadow-md shadow-indigo-500/20 hover:bg-indigo-400 transition-colors"
+              className="inline-flex h-10 items-center gap-2 rounded-full bg-zinc-100 px-4 text-sm font-medium text-zinc-950 transition-colors hover:bg-zinc-300"
             >
               <PlusCircle className="h-4 w-4" />
-              Post a New Job
+              Post a job
             </Link>
           ) : (
-            <Link
-              href="/profile"
-              className="inline-flex items-center gap-2 rounded-lg bg-teal-500 px-4 py-2 text-sm font-semibold text-zinc-950 shadow-md shadow-teal-500/20 hover:bg-teal-400 transition-colors"
-            >
-              <FileText className="h-4 w-4" />
-              Edit Profile & Resume
-            </Link>
+            <>
+              <Link
+                href="/profile"
+                className="inline-flex h-10 items-center rounded-full border border-zinc-700 bg-zinc-900 px-4 text-sm font-medium text-zinc-100 transition-colors hover:border-zinc-500"
+              >
+                Edit profile
+              </Link>
+              <Link
+                href="/recommendations"
+                className="group inline-flex h-10 items-center gap-2 rounded-full bg-zinc-100 px-4 text-sm font-medium text-zinc-950 transition-colors hover:bg-zinc-300"
+              >
+                See all matches
+                <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+              </Link>
+            </>
           )}
         </div>
       </div>
 
       {/* Role-Specific Content */}
-      <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Left 2 Columns */}
         <div className="lg:col-span-2 space-y-6">
           {user.role === "job_seeker" ? (
             <>
               {/* Seeker Profile Overview Card */}
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6 backdrop-blur">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-500/10 text-teal-400 ring-1 ring-teal-500/30">
-                      <UserIcon className="h-6 w-6" />
+                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-zinc-100 text-base font-semibold text-zinc-950">
+                      {(profile?.first_name?.[0] ?? user.email[0]).toUpperCase()}
+                      {profile?.last_name?.[0]?.toUpperCase() ?? ""}
                     </div>
                     <div>
                       <h2 className="text-lg font-semibold text-zinc-100">
@@ -236,7 +231,6 @@ export default function DashboardPage() {
                           key={idx}
                           className="inline-flex items-center gap-1 rounded bg-zinc-800/80 px-2 py-0.5 text-xs text-zinc-300"
                         >
-                          <Sparkles className="h-2.5 w-2.5 text-teal-400" />
                           {s.skill_name}
                         </span>
                       ))
@@ -256,7 +250,7 @@ export default function DashboardPage() {
                       </p>
                       <p className="text-xs text-zinc-400">
                         {profile?.resume_url
-                          ? "Your resume is stored and ready for ML parsing in Phase 2."
+                          ? "Used to rank jobs and work out your skill gaps."
                           : "Upload your resume in PDF/DOCX format to power AI matching."}
                       </p>
                     </div>
@@ -271,37 +265,18 @@ export default function DashboardPage() {
               </div>
 
               {/* Seeker Application Pipeline Counters */}
-              <div className="grid grid-cols-3 gap-4">
-                <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-5">
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span className="text-xs font-medium uppercase tracking-wider">Applied</span>
-                    <Clock className="h-4 w-4 text-cyan-600" />
+              <div className="grid grid-cols-3 divide-x divide-zinc-800 rounded-xl border border-zinc-800 bg-zinc-900">
+                {[
+                  { label: "Applied", value: appStats?.total_applied ?? 0, hint: "Active applications" },
+                  { label: "Shortlisted", value: appStats?.shortlisted ?? 0, hint: "Under review" },
+                  { label: "Offers", value: appStats?.offer ?? 0, hint: "Received" },
+                ].map((stat) => (
+                  <div key={stat.label} className="p-5">
+                    <p className="text-sm text-zinc-500">{stat.label}</p>
+                    <p className="tabular mt-2 text-3xl font-semibold tracking-tight text-zinc-100">{stat.value}</p>
+                    <p className="mt-1 text-xs text-zinc-500">{stat.hint}</p>
                   </div>
-                  <p className="mt-3 text-2xl font-bold text-zinc-100">
-                    {appStats?.total_applied ?? 0}
-                  </p>
-                  <p className="mt-1 text-xs text-zinc-500">Active applications</p>
-                </div>
-                <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-5">
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span className="text-xs font-medium uppercase tracking-wider">Shortlisted</span>
-                    <TrendingUp className="h-4 w-4 text-teal-400" />
-                  </div>
-                  <p className="mt-3 text-2xl font-bold text-zinc-100">
-                    {appStats?.shortlisted ?? 0}
-                  </p>
-                  <p className="mt-1 text-xs text-zinc-500">Under review</p>
-                </div>
-                <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-5">
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span className="text-xs font-medium uppercase tracking-wider">Offers</span>
-                    <CheckCircle className="h-4 w-4 text-emerald-400" />
-                  </div>
-                  <p className="mt-3 text-2xl font-bold text-zinc-100">
-                    {appStats?.offer ?? 0}
-                  </p>
-                  <p className="mt-1 text-xs text-zinc-500">Received offers</p>
-                </div>
+                ))}
               </div>
 
               {/* Career goals nudge (role/domain switchers) */}
@@ -322,13 +297,10 @@ export default function DashboardPage() {
               )}
 
               {/* Top AI Matches Widget */}
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6 backdrop-blur">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
                 <div className="flex items-center justify-between mb-4">
                   <div>
-                    <h2 className="text-lg font-semibold text-zinc-100 flex items-center gap-2">
-                      <Sparkles className="h-5 w-5 text-teal-400" />
-                      Top Recommended Jobs
-                    </h2>
+                    <h2 className="text-lg font-semibold text-zinc-100">Top matches for you</h2>
                     <p className="text-xs text-zinc-400 mt-0.5">
                       Personalized recommendations based on your skills & profile
                     </p>
@@ -356,7 +328,7 @@ export default function DashboardPage() {
                         <div>
                           <div className="flex items-center justify-between mb-2">
                             <span
-                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${MATCH_TIER_META[matchTierOf(item)].badge}`}
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${MATCH_TIER_META[matchTierOf(item)].badge}`}
                               title={MATCH_TIER_META[matchTierOf(item)].hint}
                             >
                               <Zap className="h-3 w-3 fill-current" />
@@ -432,7 +404,7 @@ export default function DashboardPage() {
           ) : (
             <>
               {/* Employer Posted Jobs Section */}
-              <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6 backdrop-blur">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
                 <div className="flex items-center justify-between">
                   <div>
                     <h2 className="text-lg font-semibold text-zinc-100 flex items-center gap-2">
@@ -476,7 +448,7 @@ export default function DashboardPage() {
                       >
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="font-bold text-zinc-100 hover:text-indigo-300">
+                            <span className="font-semibold text-zinc-100 hover:text-indigo-300">
                               <Link href={`/jobs/${job.id}`}>{job.title}</Link>
                             </span>
                             {job.is_remote && (
@@ -529,10 +501,7 @@ export default function DashboardPage() {
         {/* Right Column: Account Overview & Quick Links */}
         <div className="space-y-6">
           <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6">
-            <h3 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-zinc-400">
-              <ShieldCheck className="h-4 w-4 text-teal-400" />
-              Account Overview
-            </h3>
+            <h3 className="eyebrow">Account</h3>
 
             <div className="mt-4 space-y-3 text-xs">
               <div className="flex justify-between py-1.5 border-b border-zinc-800/60">
@@ -569,68 +538,33 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6">
-            <h3 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-zinc-400">
-              <Compass className="h-4 w-4 text-teal-400" />
-              Quick Navigation
-            </h3>
-            <div className="mt-3 space-y-2">
-              <Link
-                href="/jobs"
-                className="block rounded-lg border border-zinc-800/80 bg-zinc-950/40 p-3 text-xs text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 transition-colors"
-              >
-                Browse All Jobs
-              </Link>
-              {user.role === "job_seeker" ? (
-                <>
-                  <Link
-                    href="/profile"
-                    className="block rounded-lg border border-zinc-800/80 bg-zinc-950/40 p-3 text-xs text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 transition-colors"
-                  >
-                    Manage Profile & Skills
-                  </Link>
-                  <Link
-                    href="/saved"
-                    className="block rounded-lg border border-zinc-800/80 bg-zinc-950/40 p-3 text-xs text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 transition-colors"
-                  >
-                    Saved Jobs
-                  </Link>
-                  <Link
-                    href="/saved"
-                    className="block rounded-lg border border-zinc-800/80 bg-zinc-950/40 p-3 text-xs text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 transition-colors"
-                  >
-                    Saved Jobs
-                  </Link>
-                  <Link
-                    href="/resume-optimize"
-                    className="block rounded-lg border border-zinc-800/80 bg-zinc-950/40 p-3 text-xs text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 transition-colors"
-                  >
-                    Resume Optimizer
-                  </Link>
-                  <Link
-                    href="/profile"
-                    className="block rounded-lg border border-zinc-800/80 bg-zinc-950/40 p-3 text-xs text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 transition-colors"
-                  >
-                    Profile
-                  </Link>
-                </>
-              ) : (
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
+            <h3 className="eyebrow">Shortcuts</h3>
+            <nav className="mt-3 flex flex-col">
+              {(user.role === "job_seeker"
+                ? [
+                    { href: "/jobs", label: "Browse all jobs" },
+                    { href: "/saved", label: "Saved jobs" },
+                    { href: "/resume-optimize", label: "Tailor your resume" },
+                    { href: "/careers", label: "Explore career paths" },
+                    { href: "/copilot", label: "Ask Career Copilot" },
+                  ]
+                : [
+                    { href: "/jobs", label: "Browse all jobs" },
+                    { href: "/jobs/new", label: "Post a new role" },
+                    { href: "/hiring", label: "Hiring overview" },
+                  ]
+              ).map((l) => (
                 <Link
-                  href="/jobs/new"
-                  className="block rounded-lg border border-zinc-800/80 bg-zinc-950/40 p-3 text-xs text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 transition-colors"
+                  key={l.href}
+                  href={l.href}
+                  className="group flex items-center justify-between border-b border-zinc-800 py-3 text-sm font-normal text-zinc-300 last:border-0 hover:text-zinc-100"
                 >
-                  Post a New Opportunity
+                  {l.label}
+                  <ArrowRight className="h-3.5 w-3.5 text-zinc-600 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-zinc-100" />
                 </Link>
-              )}
-              {user.role === "admin" && (
-                <Link
-                  href="/admin"
-                  className="block rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-300 hover:border-rose-500/50 hover:text-rose-200 transition-colors"
-                >
-                  Admin Console
-                </Link>
-              )}
-            </div>
+              ))}
+            </nav>
           </div>
         </div>
       </div>

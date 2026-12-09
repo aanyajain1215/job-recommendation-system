@@ -100,7 +100,7 @@ function KpiCard({
         </span>
         <span className={toneCls}>{icon}</span>
       </div>
-      <div className="mt-3 text-3xl font-bold text-zinc-100">{value}</div>
+      <div className="mt-3 text-3xl font-semibold text-zinc-100">{value}</div>
       {hint && <div className="mt-1 text-xs text-zinc-500">{hint}</div>}
     </div>
   );
@@ -151,11 +151,11 @@ export default function HiringOverviewPage() {
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+          <div className="eyebrow flex items-center gap-2 [&_svg]:hidden">
             <Building2 className="h-4 w-4" />
             Hiring workspace
           </div>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight text-zinc-100">
+          <h1 className="font-display mt-3 text-5xl text-zinc-100">
             {company?.name ?? "Your company"}
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
@@ -223,13 +223,13 @@ export default function HiringOverviewPage() {
       {/* No company profile yet */}
       {!loading && company === null && (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
-          <div className="flex items-center gap-2 text-sm text-amber-200">
+          <div className="flex items-center gap-2 text-sm text-amber-300">
             <AlertTriangle className="h-4 w-4 text-amber-400" />
             Your account has no company profile yet — add one so your postings show a company name.
           </div>
           <Link
             href="/hiring/company"
-            className="text-sm font-semibold text-amber-300 underline underline-offset-4 hover:text-amber-200"
+            className="text-sm font-semibold text-amber-300 underline underline-offset-4 hover:text-amber-300"
           >
             Set up company →
           </Link>
@@ -239,11 +239,11 @@ export default function HiringOverviewPage() {
       {/* Moderation: removed or reported postings */}
       {!loading && removed.length > 0 && (
         <div className="mt-6 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-rose-200">
+          <div className="flex items-center gap-2 text-sm font-semibold text-rose-300">
             <ShieldAlert className="h-4 w-4 text-rose-400" />
             {removed.length} posting{removed.length > 1 ? "s were" : " was"} removed by our moderation team
           </div>
-          <ul className="mt-2 space-y-1 text-xs text-rose-200/80">
+          <ul className="mt-2 space-y-1 text-xs text-rose-300">
             {removed.map((j) => (
               <li key={j.id}>
                 <span className="font-semibold">{j.title}</span>
@@ -251,7 +251,7 @@ export default function HiringOverviewPage() {
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-[11px] text-rose-200/60">
+          <p className="mt-2 text-[11px] text-rose-300">
             Removed postings are hidden from job seekers and cannot be republished. Contact support if
             you believe this is a mistake.
           </p>
@@ -259,11 +259,11 @@ export default function HiringOverviewPage() {
       )}
       {!loading && reported.length > 0 && (
         <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
+          <div className="flex items-center gap-2 text-sm font-semibold text-amber-300">
             <Flag className="h-4 w-4 text-amber-400" />
             {reported.length} posting{reported.length > 1 ? "s have" : " has"} been reported by job seekers
           </div>
-          <p className="mt-1 text-xs text-amber-200/70">
+          <p className="mt-1 text-xs text-amber-300">
             Our team is reviewing: {reported.map((j) => j.title).join(", ")}. Make sure pay, location and
             requirements are accurate, and never ask candidates for fees.
           </p>
@@ -421,7 +421,7 @@ export default function HiringOverviewPage() {
                 </div>
                 <div className="flex shrink-0 items-center gap-4">
                   <div className="text-right">
-                    <div className="text-lg font-bold text-zinc-100">
+                    <div className="text-lg font-semibold text-zinc-100">
                       {job.applicant_count ?? 0}
                     </div>
                     <div className="text-[10px] uppercase tracking-wider text-zinc-500">

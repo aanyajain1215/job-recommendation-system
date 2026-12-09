@@ -29,7 +29,6 @@ import {
   MapPin,
   RefreshCw,
   Route,
-  Sparkles,
   Target,
   ThumbsDown,
   TrendingUp,
@@ -86,12 +85,9 @@ export default function RecommendationsPage() {
 
   if (authLoading || (feedQuery.isPending && Boolean(token))) {
     return (
-      <div className="flex min-h-[70vh] flex-col items-center justify-center p-4">
-        <div className="relative">
-          <div className="h-16 w-16 animate-spin rounded-full border-4 border-teal-500/20 border-t-teal-400" />
-          <Sparkles className="absolute inset-0 m-auto h-6 w-6 animate-pulse text-teal-400" />
-        </div>
-        <p className="mt-4 text-sm font-medium text-zinc-400">Finding your strong matches…</p>
+      <div className="min-h-[70vh] flex flex-col items-center justify-center p-4">
+        <div className="h-6 w-6 rounded-full border-2 border-zinc-800 border-t-zinc-100 animate-spin" />
+        <p className="mt-4 text-sm text-zinc-400">Ranking open jobs against your profile…</p>
       </div>
     );
   }
@@ -103,16 +99,13 @@ export default function RecommendationsPage() {
   const live = items.filter(isLive);
 
   return (
-    <div className="min-h-screen bg-zinc-950 pb-20 text-zinc-100">
-      <div className="relative overflow-hidden border-b border-zinc-800 bg-gradient-to-b from-teal-950/30 via-zinc-950 to-zinc-950 px-4 py-10 sm:px-6 lg:px-8">
+    <div className="pb-20 text-zinc-100">
+      <div className="relative overflow-hidden border-b border-zinc-800 bg-zinc-950 px-4 pb-10 pt-12 sm:px-6 lg:px-8">
         <div className="relative z-10 mx-auto flex max-w-6xl flex-col gap-6 md:flex-row md:items-center md:justify-between">
           <div>
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-teal-500/10 px-3 py-1 text-xs font-semibold text-teal-300 ring-1 ring-inset ring-teal-500/30">
-              <Sparkles className="h-3.5 w-3.5" />
-              Strong matches only
-            </div>
-            <h1 className="text-3xl font-black tracking-tight text-zinc-100 sm:text-4xl">AI Job Recommendations</h1>
-            <p className="mt-2 max-w-2xl text-sm text-zinc-400 sm:text-base">
+            <p className="eyebrow">Strong matches only</p>
+            <h1 className="font-display mt-3 text-5xl text-zinc-100">Ranked for you</h1>
+            <p className="mt-2 max-w-2xl text-[15px] text-zinc-400">
               Jobs posted here are ranked by how likely a recruiter is to shortlist you, from your verified and
               experience-based skill levels. Live jobs are ranked by fit on your skills, resume, education,
               experience and graduation year, and by how well they suit your location, salary, work-mode and job-type
@@ -123,14 +116,14 @@ export default function RecommendationsPage() {
             <button
               onClick={() => feedQuery.refetch()}
               disabled={feedQuery.isFetching}
-              className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/90 px-4 py-2.5 text-sm font-medium text-zinc-300 shadow-sm transition-all hover:bg-zinc-800 hover:text-zinc-100"
+              className="inline-flex h-10 items-center gap-2 rounded-full border border-zinc-700 bg-zinc-900 px-4 text-sm font-medium text-zinc-100 transition-colors hover:border-zinc-500"
             >
               <RefreshCw className={`h-4 w-4 ${feedQuery.isFetching ? "animate-spin text-teal-400" : ""}`} />
               Refresh
             </button>
             <Link
               href="/profile"
-              className="inline-flex items-center gap-2 rounded-xl bg-teal-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 shadow-lg shadow-teal-500/20 transition-all hover:bg-teal-400"
+              className="inline-flex h-10 items-center gap-2 rounded-full bg-zinc-100 px-4 text-sm font-medium text-zinc-950 transition-colors hover:bg-zinc-300"
             >
               <UserCheck className="h-4 w-4" />
               Update Profile
@@ -150,7 +143,7 @@ export default function RecommendationsPage() {
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
                   <div
-                    className="h-full bg-gradient-to-r from-teal-500 to-cyan-400 transition-all duration-700"
+                    className="h-full bg-zinc-100 transition-all duration-700"
                     style={{ width: `${feed.profile_completeness_score}%` }}
                   />
                 </div>
@@ -247,7 +240,7 @@ function Section({
   return (
     <section>
       <div className="mb-4 border-b border-zinc-800/80 pb-3">
-        <h2 className="flex items-center gap-2 text-lg font-bold text-zinc-100">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-zinc-100">
           {icon}
           {title}
         </h2>
@@ -323,12 +316,12 @@ function RecCard({
     : `${Math.round(item.match_score)}% shortlist chance`;
 
   return (
-    <div className="group relative rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-6 shadow-md transition-all duration-200 hover:border-teal-500/30 hover:bg-zinc-900/80">
+    <div className="group relative rounded-2xl border border-zinc-800 bg-zinc-900 p-6 transition-[border-color,box-shadow] duration-200 hover:border-zinc-700 hover:shadow-md">
       <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-start">
         <div className="min-w-0 flex-1">
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <span
-              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-400"
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-400"
               title="Clears the strong-match standard of the ranking model"
             >
               <Zap className="h-3.5 w-3.5 fill-current" />
@@ -361,7 +354,7 @@ function RecCard({
             <button
               type="button"
               onClick={() => onOpenLive(item.job)}
-              className="inline-block text-left text-xl font-bold text-zinc-100 transition-colors group-hover:text-teal-400"
+              className="inline-block text-left text-xl font-semibold text-zinc-100 transition-colors group-hover:text-teal-400"
             >
               {item.job.title}
             </button>
@@ -369,7 +362,7 @@ function RecCard({
             <Link
               href={`/jobs/${item.job.id}`}
               onClick={recordClick}
-              className="inline-block text-xl font-bold text-zinc-100 transition-colors group-hover:text-teal-400"
+              className="inline-block text-xl font-semibold text-zinc-100 transition-colors group-hover:text-teal-400"
             >
               {item.job.title}
             </Link>

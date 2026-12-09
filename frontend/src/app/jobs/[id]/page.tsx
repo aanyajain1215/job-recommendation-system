@@ -139,7 +139,7 @@ export default function JobDetailPage() {
     return (
       <div className="mx-auto max-w-4xl px-4 py-16 text-center">
         <Briefcase className="mx-auto h-12 w-12 text-zinc-600" />
-        <h1 className="mt-4 text-2xl font-bold text-zinc-100">Job Not Found</h1>
+        <h1 className="mt-4 text-2xl font-semibold text-zinc-100">Job Not Found</h1>
         <p className="mt-2 text-sm text-zinc-400">The position you are looking for does not exist or has been closed.</p>
         <Link
           href="/jobs"
@@ -188,7 +188,7 @@ export default function JobDetailPage() {
               </span>
             </div>
 
-            <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-zinc-100 sm:text-4xl">
+            <h1 className="mt-3 text-3xl font-semibold tracking-tight text-zinc-100 sm:text-4xl">
               {job.title}
             </h1>
 
@@ -220,7 +220,7 @@ export default function JobDetailPage() {
           {/* Action Box */}
           <div className="lg:text-right shrink-0">
             {job.salary_min || job.salary_max ? (
-              <div className="text-xl font-bold text-zinc-100 lg:text-right">
+              <div className="text-xl font-semibold text-zinc-100 lg:text-right">
                 {formatSalary(job.salary_min, job.salary_max, job.salary_currency, job.location)}
                 <span className="ml-1 text-xs font-normal text-zinc-400">/ year</span>
               </div>
@@ -320,7 +320,7 @@ export default function JobDetailPage() {
         {/* Left 2 Cols: Description & Requirements */}
         <div className="lg:col-span-2 space-y-8">
           <section className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6 backdrop-blur space-y-4">
-            <h2 className="text-lg font-bold text-zinc-100">About the Position</h2>
+            <h2 className="text-lg font-semibold text-zinc-100">About the Position</h2>
             <div className="text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap">
               {job.description}
             </div>
@@ -328,7 +328,7 @@ export default function JobDetailPage() {
 
           {job.requirements && (
             <section className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6 backdrop-blur space-y-4">
-              <h2 className="text-lg font-bold text-zinc-100">Role Requirements & Qualifications</h2>
+              <h2 className="text-lg font-semibold text-zinc-100">Role Requirements & Qualifications</h2>
               <div className="text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap">
                 {job.requirements}
               </div>

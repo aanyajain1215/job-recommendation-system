@@ -115,7 +115,7 @@ function JobCard({ card }: { card: CopilotJobCard }) {
         </span>
       )}
 
-      <h4 className="mt-1.5 line-clamp-2 text-sm font-bold leading-snug text-zinc-100">
+      <h4 className="mt-1.5 line-clamp-2 text-sm font-semibold leading-snug text-zinc-100">
         {card.title}
       </h4>
 
@@ -234,18 +234,18 @@ function GapCard({ card }: { card: CopilotGapCard }) {
           <p className="text-[10px] font-semibold uppercase tracking-wider text-teal-400">
             Skill gap
           </p>
-          <h4 className="mt-0.5 truncate text-sm font-bold text-zinc-100">{card.title}</h4>
+          <h4 className="mt-0.5 truncate text-sm font-semibold text-zinc-100">{card.title}</h4>
         </div>
         <div className="flex shrink-0 gap-3 text-right">
           {typeof card.match_score === "number" && (
             <div>
-              <p className="text-base font-black text-zinc-100">{Math.round(card.match_score)}%</p>
+              <p className="text-base font-semibold text-zinc-100">{Math.round(card.match_score)}%</p>
               <p className="text-[10px] uppercase tracking-wider text-zinc-500">match</p>
             </div>
           )}
           {pct !== null && (
             <div>
-              <p className={`text-base font-black ${pct >= 70 ? "text-emerald-300" : pct >= 40 ? "text-amber-300" : "text-rose-300"}`}>
+              <p className={`text-base font-semibold ${pct >= 70 ? "text-emerald-300" : pct >= 40 ? "text-amber-300" : "text-rose-300"}`}>
                 {pct}%
               </p>
               <p className="text-[10px] uppercase tracking-wider text-zinc-500">
@@ -343,14 +343,14 @@ function DirectionCard({ card }: { card: CopilotDirectionGapCard }) {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-teal-400">Target role</p>
-          <h4 className="mt-0.5 truncate text-sm font-bold text-zinc-100">{card.target}</h4>
+          <h4 className="mt-0.5 truncate text-sm font-semibold text-zinc-100">{card.target}</h4>
           <p className="text-[11px] text-zinc-500">
             {card.jobs_analyzed > 0 ? `Based on ${card.jobs_analyzed} real postings` : "No postings found yet"}
           </p>
         </div>
         {typeof pct === "number" && (
           <div className="shrink-0 text-right">
-            <p className={`text-base font-black ${pct >= 70 ? "text-emerald-300" : pct >= 40 ? "text-amber-300" : "text-rose-300"}`}>
+            <p className={`text-base font-semibold ${pct >= 70 ? "text-emerald-300" : pct >= 40 ? "text-amber-300" : "text-rose-300"}`}>
               {Math.round(pct)}%
             </p>
             <p className="text-[10px] uppercase tracking-wider text-zinc-500">ready</p>
@@ -452,11 +452,11 @@ function ResumeCard({ card }: { card: CopilotResumeCard }) {
           <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-teal-400">
             <FileText className="h-3.5 w-3.5" /> Resume tailoring
           </p>
-          <h4 className="mt-0.5 truncate text-sm font-bold text-zinc-100">{card.job_title}</h4>
+          <h4 className="mt-0.5 truncate text-sm font-semibold text-zinc-100">{card.job_title}</h4>
         </div>
         {atsScore !== null && (
           <div className="shrink-0 text-right">
-            <p className="text-base font-black text-zinc-100">{Math.round(atsScore)}</p>
+            <p className="text-base font-semibold text-zinc-100">{Math.round(atsScore)}</p>
             <p className="text-[10px] uppercase tracking-wider text-zinc-500">ATS score</p>
           </div>
         )}
@@ -489,7 +489,7 @@ function ResumeCard({ card }: { card: CopilotResumeCard }) {
                     <span className="mr-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
                       {SUGGESTION_LABELS[key] ?? key.replace(/_/g, " ")}
                     </span>
-                    <span className={key === "rewrite" ? "text-teal-200" : undefined}>{text}</span>
+                    <span className={key === "rewrite" ? "text-teal-300" : undefined}>{text}</span>
                   </p>
                 );
               })}
@@ -552,7 +552,7 @@ function AssessmentCard({
     return (
       <div className="w-full rounded-xl border border-emerald-500/25 bg-zinc-900/60 p-4">
         <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-400">Assessment result</p>
-        <h4 className="mt-0.5 text-sm font-bold text-zinc-100">{card.skill}</h4>
+        <h4 className="mt-0.5 text-sm font-semibold text-zinc-100">{card.skill}</h4>
         <div className="mt-2 flex flex-wrap gap-4 text-xs">
           <span className="text-zinc-400">
             Claimed: <strong className="capitalize text-zinc-200">{card.claimed_level ?? "—"}</strong>
@@ -623,7 +623,7 @@ function AssessmentCard({
           </p>
         )}
         {card.upgrade_to && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-500/25 bg-teal-500/10 px-3 py-2 text-xs text-teal-200">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-500/25 bg-teal-500/10 px-3 py-2 text-xs text-teal-300">
             <span>
               Excellent score! Ready for the <span className="capitalize">{card.upgrade_to}</span> {card.skill} test?
             </span>
@@ -661,7 +661,7 @@ function AssessmentCard({
         <p
           className={`mt-2 rounded-lg border px-3 py-2 text-xs ${
             card.test_kind === "upgrade"
-              ? "border-teal-500/30 bg-teal-500/10 text-teal-200"
+              ? "border-teal-500/30 bg-teal-500/10 text-teal-300"
               : "border-zinc-700 bg-zinc-950/50 text-zinc-300"
           }`}
         >
@@ -693,7 +693,7 @@ function AssessmentCard({
                 onClick={() => onPick?.(LETTERS[i])}
                 className="flex w-full items-start gap-2.5 rounded-lg border border-zinc-800 bg-zinc-950/50 px-3 py-2 text-left text-sm text-zinc-200 transition enabled:hover:border-teal-500/50 enabled:hover:bg-teal-500/5 disabled:cursor-default disabled:opacity-70"
               >
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-[11px] font-bold text-teal-300">
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-[11px] font-semibold text-teal-300">
                   {LETTERS[i]}
                 </span>
                 {isCode ? (

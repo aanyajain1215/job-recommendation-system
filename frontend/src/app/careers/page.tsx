@@ -34,14 +34,14 @@ function AffinityCard({
     <div className="group rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 transition-colors hover:border-zinc-700">
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-bold text-zinc-100 truncate">{entry.family}</h3>
+          <h3 className="text-sm font-semibold text-zinc-100 truncate">{entry.family}</h3>
           <span className="text-[11px] text-zinc-500">
             {entry.matched_count}/{entry.core_skill_count} core skills matched
             {entry.transfer_count > 0 && ` · ${entry.transfer_count} transferable`}
           </span>
         </div>
         <div className="text-right flex-shrink-0">
-          <span className="text-lg font-black text-zinc-100">{entry.affinity}</span>
+          <span className="text-lg font-semibold text-zinc-100">{entry.affinity}</span>
           <span className="text-xs font-semibold text-zinc-500">/100</span>
         </div>
       </div>
@@ -161,12 +161,12 @@ export default function CareersPage() {
   return (
     <div className="min-h-screen bg-zinc-950 pb-20 text-zinc-100">
       {/* Hero */}
-      <div className="relative overflow-hidden border-b border-zinc-800 bg-gradient-to-b from-teal-950/30 via-zinc-950 to-zinc-950 py-10 px-4 sm:px-6 lg:px-8">
+      <div className="relative overflow-hidden border-b border-zinc-800 bg-zinc-950 py-10 px-4 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-6xl">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-xs font-bold text-teal-300 mb-3">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-xs font-semibold text-teal-300 mb-3">
             <Route className="h-3.5 w-3.5" /> Alternative Career Discovery
           </span>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-zinc-100">
+          <h1 className="font-display text-4xl sm:text-5xl text-zinc-100">
             Where else your skills take you
           </h1>
           <p className="mt-2 text-sm text-zinc-400 max-w-2xl">
@@ -190,7 +190,7 @@ export default function CareersPage() {
         <section>
           <div className="flex items-center gap-2 mb-4">
             <Sparkles className="h-4 w-4 text-teal-400" />
-            <h2 className="text-lg font-bold text-zinc-100">Recommended Paths</h2>
+            <h2 className="text-lg font-semibold text-zinc-100">Recommended Paths</h2>
           </div>
           {data.suggestions.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-10 text-center">
@@ -215,7 +215,7 @@ export default function CareersPage() {
         <section>
           <div className="flex items-center gap-2 mb-4">
             <Shuffle className="h-4 w-4 text-violet-400" />
-            <h2 className="text-lg font-bold text-zinc-100">Curated starting points</h2>
+            <h2 className="text-lg font-semibold text-zinc-100">Curated starting points</h2>
             <span className="text-xs text-zinc-600">· popular career directions to explore</span>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

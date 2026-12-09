@@ -92,7 +92,7 @@ export default function GapPage() {
   return (
     <div className="min-h-screen bg-zinc-950 pb-20 text-zinc-100">
       {/* Hero */}
-      <div className="relative overflow-hidden border-b border-zinc-800 bg-gradient-to-b from-teal-950/30 via-zinc-950 to-zinc-950 py-10 px-4 sm:px-6 lg:px-8">
+      <div className="relative overflow-hidden border-b border-zinc-800 bg-zinc-950 py-10 px-4 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-6xl">
           <Link
             href="/recommendations"
@@ -101,15 +101,15 @@ export default function GapPage() {
             <ArrowLeft className="h-3.5 w-3.5" /> AI Matches
           </Link>
           <div className="flex items-center gap-2 mb-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-xs font-bold text-teal-300">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-xs font-semibold text-teal-300">
               <Layers className="h-3.5 w-3.5" /> Skill Gap Analysis
             </span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-zinc-100">
+          <h1 className="font-display text-4xl sm:text-5xl text-zinc-100">
             {gap.job_title}
           </h1>
           <div className="mt-4 flex flex-wrap gap-3 text-xs sm:text-sm">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-bold text-emerald-400">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-semibold text-emerald-400">
               <Zap className="h-3.5 w-3.5 fill-current" />{" "}
               {gap.suitability ? `${Math.round(gap.match_score)}% shortlist chance` : `${gap.match_score}% Match`}
             </span>
@@ -138,7 +138,7 @@ export default function GapPage() {
                 <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-rose-400">
                   <Target className="h-3.5 w-3.5" /> Weakest link
                 </span>
-                <p className="mt-1.5 text-lg font-bold text-zinc-100">{gap.weakest_link}</p>
+                <p className="mt-1.5 text-lg font-semibold text-zinc-100">{gap.weakest_link}</p>
                 <p className="mt-0.5 text-xs text-zinc-400">
                   Most important missing skill to learn first.
                 </p>
@@ -216,7 +216,7 @@ export default function GapPage() {
         <section>
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-lg font-bold text-zinc-100">Every requirement, classified</h2>
+              <h2 className="text-lg font-semibold text-zinc-100">Every requirement, classified</h2>
               <p className="text-xs text-zinc-500 mt-0.5">
                 Hover over any skill to see why it appears here.
               </p>
@@ -227,9 +227,9 @@ export default function GapPage() {
         </section>
 
         {/* CTA → roadmap */}
-        <div className="rounded-2xl border border-teal-500/25 bg-gradient-to-r from-teal-950/40 to-zinc-900/60 p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="rounded-2xl border border-teal-500/25 bg-zinc-900 p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
-            <h3 className="text-sm font-bold text-zinc-100">Turn this gap into a plan</h3>
+            <h3 className="text-sm font-semibold text-zinc-100">Turn this gap into a plan</h3>
             <p className="mt-1 text-xs text-zinc-400 max-w-lg">
               Turn these missing skills into a step-by-step learning plan with estimated study hours.
             </p>

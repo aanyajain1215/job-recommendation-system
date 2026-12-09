@@ -71,11 +71,11 @@ export default function TalentPage() {
       </Link>
 
       <div className="mt-4">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+        <div className="eyebrow flex items-center gap-2 [&_svg]:hidden">
           <UserSearch className="h-4 w-4" />
           Reverse match
         </div>
-        <h1 className="mt-1 truncate text-2xl font-bold tracking-tight text-zinc-100 sm:text-3xl">
+        <h1 className="mt-2 truncate text-2xl font-semibold tracking-tight text-zinc-100 sm:text-3xl">
           {loading ? "Loading…" : talent?.title ?? "Posting"}
         </h1>
       </div>
@@ -167,12 +167,12 @@ export default function TalentPage() {
                   >
                     <div className="flex flex-wrap items-start gap-4">
                       {/* rank */}
-                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-xs font-bold text-zinc-400">
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-xs font-semibold text-zinc-400">
                         {i + 1}
                       </div>
 
                       {/* avatar */}
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-400/80 to-cyan-600/80 text-sm font-bold text-zinc-950">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-sm font-semibold text-zinc-950">
                         {initialsOf(c.name) || "?"}
                       </div>
 
@@ -216,7 +216,7 @@ export default function TalentPage() {
                       <div
                         className={`flex shrink-0 flex-col items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-950/60 px-4 py-3 ring-1 ring-inset ${band.ring}`}
                       >
-                        <div className={`text-3xl font-bold tabular-nums ${band.text}`}>
+                        <div className={`text-3xl font-semibold tabular-nums ${band.text}`}>
                           {c.fit_score.toFixed(1)}
                         </div>
                         <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">

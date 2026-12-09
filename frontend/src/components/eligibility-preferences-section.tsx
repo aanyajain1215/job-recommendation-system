@@ -277,7 +277,7 @@ function ToggleChip({ label, on, onClick }: { label: string; on: boolean; onClic
       onClick={onClick}
       className={`rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset transition-colors ${
         on
-          ? "bg-teal-500/15 text-teal-200 ring-teal-500/40"
+          ? "bg-teal-500/15 text-teal-300 ring-teal-500/40"
           : "bg-zinc-900 text-zinc-400 ring-zinc-700 hover:text-zinc-200"
       }`}
     >

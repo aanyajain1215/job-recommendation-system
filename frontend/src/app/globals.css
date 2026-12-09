@@ -1,210 +1,490 @@
 @import "tailwindcss";
 
+/*
+ * JobRec design tokens — "paper & ink".
+ *
+ * The app's components were written against a dark zinc/teal palette. Rather
+ * than rewrite every class, the scales below are remapped so the same
+ * utilities render a light, editorial theme:
+ *   zinc-950  page (paper)      zinc-900  cards (white)
+ *   zinc-800  hairlines         zinc-700  stronger lines / hover
+ *   zinc-500..600 muted text    zinc-100..300 ink text
+ *   teal-*    primary = ink     (buttons, active states, links)
+ *   cyan-*    info blue         (secondary tier, live listings)
+ *   emerald / amber / rose      have / learning / missing & status
+ * Brand accent (lime) is used sparingly via --accent, only on ink.
+ */
+
 :root {
-  --background: #eef4ff;
-  --foreground: #0b1b3a;
+  --background: #f6f5f1;
+  --foreground: #141413;
+  --paper: #f6f5f1;
+  --ink: #141413;
+  --line: #e4e1d9;
+  --accent: #d8f45a;
+  --highlight: #fbefb4;
   color-scheme: light;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-display-serif);
 }
 
-/*
- * Yellow + Blue theme (light, high visibility)
- * Keeps existing utility semantics:
- * - zinc-950: page background, zinc-900: surfaces/cards, zinc-800: borders
- * - zinc-100..300: primary dark text, zinc-400..600: secondary text
- * - teal: primary blue actions/accents
- * - amber/cyan: yellow accents/highlights
- */
 @theme {
+  /* Softer geometry */
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.875rem;
+
+  /* Quiet, neutral elevation (no glows) */
+  --shadow-xs: 0 1px 0 rgb(20 20 19 / 0.04);
+  --shadow-sm: 0 1px 2px rgb(20 20 19 / 0.05);
+  --shadow: 0 1px 2px rgb(20 20 19 / 0.05), 0 1px 1px rgb(20 20 19 / 0.03);
+  --shadow-md: 0 1px 2px rgb(20 20 19 / 0.04), 0 2px 6px rgb(20 20 19 / 0.04);
+  --shadow-lg: 0 2px 4px rgb(20 20 19 / 0.04), 0 8px 20px rgb(20 20 19 / 0.05);
+  --shadow-xl: 0 2px 4px rgb(20 20 19 / 0.04), 0 12px 28px rgb(20 20 19 / 0.06);
+  --shadow-2xl: 0 4px 8px rgb(20 20 19 / 0.04), 0 24px 48px rgb(20 20 19 / 0.08);
+
   /* Surfaces & text */
   --color-zinc-50: #ffffff;
-  --color-zinc-100: #0b1b3a; /* headings */
-  --color-zinc-200: #16325c; /* primary text */
-  --color-zinc-300: #27476e; /* body text */
-  --color-zinc-400: #4b647d; /* secondary */
-  --color-zinc-500: #6b7f95; /* muted */
-  --color-zinc-600: #7f93a8;
-  --color-zinc-700: #a7bdd6;
-  --color-zinc-800: #cfe0f5; /* borders */
+  --color-zinc-100: #141413; /* headings */
+  --color-zinc-200: #24231f; /* primary text */
+  --color-zinc-300: #3b3934; /* body text */
+  --color-zinc-400: #5c5951; /* secondary */
+  --color-zinc-500: #7a766c; /* muted */
+  --color-zinc-600: #9c978b;
+  --color-zinc-700: #d3cfc5; /* strong line */
+  --color-zinc-800: #e4e1d9; /* hairline */
   --color-zinc-900: #ffffff; /* cards */
-  --color-zinc-950: #eef4ff; /* page bg */
+  --color-zinc-950: #f6f5f1; /* page */
 
-  /* Primary blue */
-  --color-teal-50: #eaf2ff;
-  --color-teal-100: #d7e6ff;
-  --color-teal-200: #b9d2ff;
-  --color-teal-300: #1d4ed8; /* links/accent text */
-  --color-teal-400: #1e40af;
-  --color-teal-500: #2563eb; /* primary buttons */
-  --color-teal-600: #1d4ed8;
-  --color-teal-700: #1e40af;
-  --color-teal-800: #1e3a8a;
-  --color-teal-900: #172554;
-  --color-teal-950: #dbeafe;
+  /* Primary = ink */
+  --color-teal-50: #f4f3ef;
+  --color-teal-100: #ebe9e3;
+  --color-teal-200: #dcd9d0;
+  --color-teal-300: #141413;
+  --color-teal-400: #2a2925;
+  --color-teal-500: #141413;
+  --color-teal-600: #000000;
+  --color-teal-700: #000000;
+  --color-teal-800: #000000;
+  --color-teal-900: #000000;
+  --color-teal-950: #ebe9e3;
 
-  /* Yellow accents */
-  --color-amber-50: #fffbea;
-  --color-amber-100: #fff3bf;
-  --color-amber-200: #ffe58f;
-  --color-amber-300: #8a5b00; /* readable text on light */
-  --color-amber-400: #a16207;
-  --color-amber-500: #facc15; /* bright yellow */
-  --color-amber-600: #eab308;
-  --color-amber-700: #ca8a04;
-  --color-amber-800: #a16207;
-  --color-amber-900: #713f12;
-  --color-amber-950: #422006;
+  /* Info blue (was the yellow accent) */
+  --color-cyan-50: #eef3fd;
+  --color-cyan-100: #dde7fb;
+  --color-cyan-200: #bccff6;
+  --color-cyan-300: #1f48a8;
+  --color-cyan-400: #2453c0;
+  --color-cyan-500: #2f63d6;
+  --color-cyan-600: #2453c0;
+  --color-cyan-700: #1f48a8;
+  --color-cyan-800: #1a3c8b;
+  --color-cyan-900: #152f6d;
+  --color-cyan-950: #0f2250;
 
-  --color-cyan-50: #fffde7;
-  --color-cyan-100: #fff9c4;
-  --color-cyan-200: #fff59d;
-  --color-cyan-300: #854d0e;
-  --color-cyan-400: #a16207;
-  --color-cyan-500: #fde047;
-  --color-cyan-600: #facc15;
-  --color-cyan-700: #eab308;
-  --color-cyan-800: #ca8a04;
-  --color-cyan-900: #a16207;
-  --color-cyan-950: #713f12;
+  --color-sky-50: #eef3fd;
+  --color-sky-100: #dde7fb;
+  --color-sky-200: #bccff6;
+  --color-sky-300: #1f48a8;
+  --color-sky-400: #2453c0;
+  --color-sky-500: #2f63d6;
+  --color-sky-600: #2453c0;
+  --color-sky-700: #1f48a8;
+  --color-sky-800: #1a3c8b;
+  --color-sky-900: #152f6d;
+  --color-sky-950: #0f2250;
 
-  /* Supporting semantic colors */
-  --color-emerald-50: #ecfdf5;
-  --color-emerald-100: #d1fae5;
-  --color-emerald-200: #a7f3d0;
-  --color-emerald-300: #047857;
-  --color-emerald-400: #065f46;
-  --color-emerald-500: #10b981;
-  --color-emerald-600: #059669;
-  --color-emerald-700: #047857;
-  --color-emerald-800: #065f46;
-  --color-emerald-900: #064e3b;
-  --color-emerald-950: #022c22;
+  /* Warning / learning */
+  --color-amber-50: #fdf7e8;
+  --color-amber-100: #faedc8;
+  --color-amber-200: #f4da92;
+  --color-amber-300: #8a5300; /* readable text */
+  --color-amber-400: #9a5d00;
+  --color-amber-500: #d99a1c;
+  --color-amber-600: #c2850f;
+  --color-amber-700: #9a5d00;
+  --color-amber-800: #7a4a00;
+  --color-amber-900: #5c3700;
+  --color-amber-950: #3d2500;
 
-  --color-sky-50: #eaf4ff;
-  --color-sky-100: #d6e8ff;
-  --color-sky-200: #bcd8ff;
-  --color-sky-300: #1d4ed8;
-  --color-sky-400: #1e40af;
-  --color-sky-500: #3b82f6;
-  --color-sky-600: #2563eb;
-  --color-sky-700: #1d4ed8;
-  --color-sky-800: #1e40af;
-  --color-sky-900: #1e3a8a;
-  --color-sky-950: #172554;
+  /* Success / have */
+  --color-emerald-50: #ecf6f0;
+  --color-emerald-100: #d3ecdc;
+  --color-emerald-200: #a8d8ba;
+  --color-emerald-300: #1d6b41;
+  --color-emerald-400: #1f7546;
+  --color-emerald-500: #2a8a55;
+  --color-emerald-600: #237a4b;
+  --color-emerald-700: #1d6b41;
+  --color-emerald-800: #175635;
+  --color-emerald-900: #114228;
+  --color-emerald-950: #0a2a19;
 
-  --color-rose-50: #fff1f2;
-  --color-rose-100: #ffe4e6;
-  --color-rose-200: #fecdd3;
-  --color-rose-300: #be123c;
-  --color-rose-400: #9f1239;
-  --color-rose-500: #e11d48;
-  --color-rose-600: #be123c;
-  --color-rose-700: #9f1239;
-  --color-rose-800: #881337;
-  --color-rose-900: #4c0519;
-  --color-rose-950: #4c0519;
+  /* Danger / missing */
+  --color-rose-50: #fcf0ef;
+  --color-rose-100: #f8dedc;
+  --color-rose-200: #f0bcb8;
+  --color-rose-300: #a3302a;
+  --color-rose-400: #b23a33;
+  --color-rose-500: #cf4a41;
+  --color-rose-600: #b23a33;
+  --color-rose-700: #a3302a;
+  --color-rose-800: #842620;
+  --color-rose-900: #5e1a16;
+  --color-rose-950: #3d100d;
 
-  --color-red-50: #fef2f2;
-  --color-red-100: #fee2e2;
-  --color-red-200: #fecaca;
-  --color-red-300: #b91c1c;
-  --color-red-400: #991b1b;
-  --color-red-500: #ef4444;
-  --color-red-600: #dc2626;
-  --color-red-700: #b91c1c;
-  --color-red-800: #991b1b;
-  --color-red-900: #7f1d1d;
-  --color-red-950: #450a0a;
+  --color-red-50: #fcf0ef;
+  --color-red-100: #f8dedc;
+  --color-red-200: #f0bcb8;
+  --color-red-300: #a3302a;
+  --color-red-400: #b23a33;
+  --color-red-500: #cf4a41;
+  --color-red-600: #b23a33;
+  --color-red-700: #a3302a;
+  --color-red-800: #842620;
+  --color-red-900: #5e1a16;
+  --color-red-950: #3d100d;
 
-  --color-indigo-50: #eaf2ff;
-  --color-indigo-100: #d7e6ff;
-  --color-indigo-200: #b9d2ff;
-  --color-indigo-300: #1d4ed8;
-  --color-indigo-400: #1e40af;
-  --color-indigo-500: #2563eb;
-  --color-indigo-600: #1d4ed8;
-  --color-indigo-700: #1e40af;
-  --color-indigo-800: #1e3a8a;
-  --color-indigo-900: #172554;
-  --color-indigo-950: #172554;
+  /* Employer accent (muted violet) */
+  --color-indigo-50: #f2f0fb;
+  --color-indigo-100: #e4e0f6;
+  --color-indigo-200: #c9c1ed;
+  --color-indigo-300: #4a3b9c;
+  --color-indigo-400: #5444ad;
+  --color-indigo-500: #5b4bc4;
+  --color-indigo-600: #4a3b9c;
+  --color-indigo-700: #3e3184;
+  --color-indigo-800: #32286b;
+  --color-indigo-900: #261e52;
+  --color-indigo-950: #1a1438;
 
-  --color-violet-50: #eef2ff;
-  --color-violet-100: #e0e7ff;
-  --color-violet-200: #c7d2fe;
-  --color-violet-300: #4338ca;
-  --color-violet-400: #3730a3;
-  --color-violet-500: #4f46e5;
-  --color-violet-600: #4338ca;
-  --color-violet-700: #3730a3;
-  --color-violet-800: #312e81;
-  --color-violet-900: #1e1b4b;
-  --color-violet-950: #1e1b4b;
+  --color-violet-50: #f2f0fb;
+  --color-violet-100: #e4e0f6;
+  --color-violet-200: #c9c1ed;
+  --color-violet-300: #4a3b9c;
+  --color-violet-400: #5444ad;
+  --color-violet-500: #5b4bc4;
+  --color-violet-600: #4a3b9c;
+  --color-violet-700: #3e3184;
+  --color-violet-800: #32286b;
+  --color-violet-900: #261e52;
+  --color-violet-950: #1a1438;
 
-  --color-purple-50: #eef2ff;
-  --color-purple-100: #e0e7ff;
-  --color-purple-200: #c7d2fe;
-  --color-purple-300: #4338ca;
-  --color-purple-400: #3730a3;
-  --color-purple-500: #4f46e5;
-  --color-purple-600: #4338ca;
-  --color-purple-700: #3730a3;
-  --color-purple-800: #312e81;
-  --color-purple-900: #1e1b4b;
-  --color-purple-950: #1e1b4b;
+  --color-purple-50: #f2f0fb;
+  --color-purple-100: #e4e0f6;
+  --color-purple-200: #c9c1ed;
+  --color-purple-300: #4a3b9c;
+  --color-purple-400: #5444ad;
+  --color-purple-500: #5b4bc4;
+  --color-purple-600: #4a3b9c;
+  --color-purple-700: #3e3184;
+  --color-purple-800: #32286b;
+  --color-purple-900: #261e52;
+  --color-purple-950: #1a1438;
 }
 
 html {
-  font-size: 17px;
+  font-size: 16px;
   background: var(--background);
 }
 
 body {
-  background: var(--background) !important;
-  color: var(--foreground) !important;
+  background: var(--background);
+  color: var(--foreground);
   font-family: var(--font-sans), system-ui, sans-serif;
-  font-weight: 500;
-  line-height: 1.6;
+  font-feature-settings: "ss01", "cv11";
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
 h1, h2, h3, h4, h5, h6 {
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: #0b1b3a;
-}
-
-button, a {
   font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  text-wrap: balance;
 }
 
-/* Improve visibility on existing utility-heavy components */
-.bg-zinc-950 { background-color: #eef4ff !important; }
-.bg-zinc-900 { background-color: #ffffff !important; }
-.bg-zinc-900\/40 { background-color: rgba(255, 255, 255, 0.92) !important; }
-.bg-zinc-900\/50 { background-color: rgba(255, 255, 255, 0.95) !important; }
-.bg-zinc-900\/60 { background-color: rgba(255, 255, 255, 0.96) !important; }
-.bg-zinc-900\/70 { background-color: rgba(255, 255, 255, 0.97) !important; }
-.bg-zinc-950\/40 { background-color: rgba(234, 242, 255, 0.7) !important; }
-.bg-zinc-950\/50 { background-color: rgba(234, 242, 255, 0.8) !important; }
-.bg-zinc-950\/60 { background-color: rgba(234, 242, 255, 0.85) !important; }
-.border-zinc-800, .border-zinc-800\/80, .border-zinc-800\/90, .border-zinc-800\/60 { border-color: #cfe0f5 !important; }
-.text-zinc-100 { color: #0b1b3a !important; }
-.text-zinc-200 { color: #16325c !important; }
-.text-zinc-300 { color: #27476e !important; }
-.text-zinc-400 { color: #4b647d !important; }
-.text-zinc-500 { color: #6b7f95 !important; }
+h1 { letter-spacing: -0.025em; }
+
+p { text-wrap: pretty; }
+
+/* Cards are solid white regardless of the translucency the markup asks for. */
+.bg-zinc-900\/30, .bg-zinc-900\/40, .bg-zinc-900\/50,
+.bg-zinc-900\/60, .bg-zinc-900\/70, .bg-zinc-900\/80 { background-color: #ffffff; }
+
+/* Wells and inputs inside cards: a faint paper tint. */
+.bg-zinc-950\/40, .bg-zinc-950\/50, .bg-zinc-950\/60,
+.bg-zinc-950\/70, .bg-zinc-950\/80 { background-color: #fbfaf7; }
+
+/*
+ * Translucent "primary" tints. With primary = ink, a 10% ink wash reads as a
+ * muddy, disabled-looking grey; use clean paper tones and hairlines instead.
+ */
+.bg-teal-500\/5 { background-color: #fbfaf7; }
+.bg-teal-500\/10, .bg-teal-400\/10 { background-color: #f3f1ec; }
+.bg-teal-500\/20 { background-color: #ebe8e1; }
+.border-teal-500\/20, .border-teal-500\/25, .border-teal-500\/30,
+.border-teal-500\/40 { border-color: #e4e1d9; }
+.border-teal-500\/50, .border-teal-500\/60, .border-teal-500\/80 { border-color: #9c978b; }
+.ring-teal-500\/20, .ring-teal-500\/30, .ring-teal-500\/40,
+.ring-teal-400\/30 { --tw-ring-color: #e4e1d9; }
+
+/* Coloured glows don't belong on a paper UI. */
+[class*="shadow-teal-"], [class*="shadow-indigo-"], [class*="shadow-black"],
+[class*="shadow-emerald-"], [class*="shadow-cyan-"] {
+  --tw-shadow-color: rgb(20 20 19 / 0.06) !important;
+}
+
+/* Lift the smallest arbitrary sizes to something readable. */
+.text-\[9px\] { font-size: 10.5px; }
+.text-\[10px\] { font-size: 11px; }
+.text-\[11px\] { font-size: 12px; }
+
+/* Primary buttons are ink with paper text; give them a crisp edge. */
+.bg-teal-500 { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08); }
+
+input, select, textarea { font-weight: 400; }
+
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgb(20 20 19 / 0.08);
+}
+
+:focus-visible { outline-color: var(--ink); }
+
+::selection { background: var(--accent); color: var(--ink); }
 
 mark {
-  background-color: #fde68a;
-  color: #1e3a8a;
-  font-weight: 700;
-  padding: 0.05rem 0.3rem;
-  border-radius: 0.25rem;
+  background-color: var(--highlight);
+  color: var(--ink);
+  font-weight: 600;
+  padding: 0 0.2rem;
+  border-radius: 0.2rem;
+}
+
+/* Display type */
+.font-display {
+  font-family: var(--font-display-serif), Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+}
+
+/* Small uppercase mono labels used for section eyebrows. */
+.eyebrow {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7a766c;
+}
+
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* Fine dotted grid used behind hero areas. */
+.paper-grid {
+  background-image: radial-gradient(rgb(20 20 19 / 0.09) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Motion                                                              */
+/* ------------------------------------------------------------------ */
+
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.rise { animation: rise 520ms var(--ease-out) both; }
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+.float { animation: float 6s ease-in-out infinite; }
+
+@keyframes fade { from { opacity: 0; } }
+
+/* Hero headline: each line slides up out of its own mask. */
+.line-mask {
+  display: block;
+  overflow: hidden;
+  padding: 0 0.12em 0.14em 0;
+  margin-bottom: -0.14em;
+}
+.line-in { display: block; animation: line-in 1000ms var(--ease-out) both; }
+@keyframes line-in { from { transform: translateY(110%); } }
+
+/* Highlighter swept under a phrase once the headline has landed. */
+.marker { position: relative; isolation: isolate; white-space: nowrap; }
+.marker::before {
+  content: "";
+  position: absolute;
+  inset: 0.7em -0.08em 0.08em -0.06em;
+  z-index: -1;
+  border-radius: 3px;
+  background: var(--accent);
+  clip-path: inset(0 100% 0 0);
+  animation: marker 800ms var(--ease-in-out) 1050ms forwards;
+}
+@keyframes marker { to { clip-path: inset(0 0 0 0); } }
+
+/* "Live" dot. */
+.live-dot { position: relative; }
+.live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: inherit;
+  animation: live-ping 2.4s var(--ease-out) infinite;
+}
+@keyframes live-ping {
+  0% { transform: scale(1); opacity: 0.55; }
+  70%, 100% { transform: scale(2.6); opacity: 0; }
+}
+
+/* Hero feed: slides stacked in one grid cell, so height never jumps. */
+.feed-slide {
+  grid-area: 1 / 1;
+  opacity: 0;
+  transform: translateY(14px);
+  pointer-events: none;
+}
+.feed-slide[data-state="active"] {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition: opacity 360ms var(--ease-out) 120ms, transform 620ms var(--ease-out) 120ms;
+}
+.feed-slide[data-state="leaving"] {
+  opacity: 0;
+  transform: translateY(-10px);
+  transition: opacity 220ms var(--ease-out), transform 320ms var(--ease-out);
+}
+.feed-slide[data-state="idle"],
+.feed-slide[data-state="idle"] * { transition: none !important; }
+
+.feed-bar { transform: scaleX(0); transform-origin: left; }
+.feed-slide:not([data-state="idle"]) .feed-bar {
+  transform: scaleX(1);
+  transition: transform 420ms var(--ease-out);
+}
+
+.feed-chip { opacity: 0; transform: translateY(4px) scale(0.96); }
+.feed-slide:not([data-state="idle"]) .feed-chip {
+  opacity: 1;
+  transform: none;
+  transition: opacity 260ms var(--ease-out), transform 360ms var(--ease-out);
+}
+
+.feed-progress { transform: scaleX(0); transform-origin: left; animation: feed-progress 5200ms linear forwards; }
+@keyframes feed-progress { to { transform: scaleX(1); } }
+.feed[data-paused] .feed-progress { animation-play-state: paused; }
+@media (hover: hover) and (pointer: fine) {
+  .feed:hover .feed-progress { animation-play-state: paused; }
+}
+
+.num-in { display: inline-block; animation: num-in 360ms var(--ease-out) both; }
+@keyframes num-in { from { opacity: 0; transform: translateY(40%); } }
+
+/* Scroll reveal: fires once, from <Reveal>. */
+[data-reveal] .reveal-item {
+  opacity: 0;
+  transform: translateY(16px);
+}
+[data-reveal][data-visible] .reveal-item {
+  opacity: 1;
+  transform: none;
+  transition: opacity 700ms var(--ease-out), transform 900ms var(--ease-out);
+}
+
+/* How it works · 1: skills get highlighted as the resume is read. */
+.scan-hl { position: relative; isolation: isolate; }
+.scan-hl::before {
+  content: "";
+  position: absolute;
+  inset: -1px -3px;
+  z-index: -1;
+  border-radius: 4px;
+  background: #d3ecdc;
+  clip-path: inset(0 100% 0 0);
+}
+[data-visible] .scan-hl::before {
+  clip-path: inset(0 0 0 0);
+  transition: clip-path 420ms var(--ease-in-out) var(--d, 0ms);
+}
+
+/* How it works · 2: rows re-sort from "newest" into rank order. */
+.rank-row {
+  transform: translateY(calc(var(--from) * 100%));
+}
+[data-visible] .rank-row {
+  transform: translateY(calc(var(--to) * 100%));
+  transition: transform 900ms var(--ease-in-out);
+}
+
+.swap-a, .swap-b { grid-area: 1 / 1; }
+.swap-b { opacity: 0; }
+[data-visible] .swap-a { opacity: 0; transition: opacity 300ms var(--ease-out); }
+[data-visible] .swap-b { opacity: 1; transition: opacity 300ms var(--ease-out); }
+
+/* How it works · 3: a roadmap draws in and "missing" becomes "learning". */
+.draw-x { clip-path: inset(0 100% 0 0); }
+[data-visible] .draw-x { clip-path: inset(0 0 0 0); transition: clip-path 700ms var(--ease-in-out); }
+
+/* Copilot: question, a moment of typing, then the answer. */
+.chat-in { opacity: 0; transform: translateY(8px); }
+[data-visible] .chat-in {
+  opacity: 1;
+  transform: none;
+  transition: opacity 500ms var(--ease-out), transform 600ms var(--ease-out);
+}
+.chat-typing { opacity: 0; }
+[data-visible] .chat-typing { animation: typing-window 1400ms linear 600ms both; }
+@keyframes typing-window {
+  0% { opacity: 0; } 12%, 85% { opacity: 1; } 100% { opacity: 0; }
+}
+[data-visible] .chat-typing span { animation: dot 900ms var(--ease-in-out) 600ms 2; }
+@keyframes dot { 0%, 100% { transform: none; opacity: 0.4; } 40% { transform: translateY(-3px); opacity: 1; } }
+
+/* Primary buttons: tactile press. */
+.press {
+  transition-property: background-color, transform, filter;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-out);
+}
+.press:active { transform: scale(0.97); }
+
+@media (prefers-reduced-motion: reduce) {
+  /* Fewer and gentler: keep fades that aid comprehension, drop movement. */
+  .rise, .line-in { animation-name: fade; }
+  .float, .live-dot::after { animation: none; }
+  .marker::before { animation-duration: 1ms; animation-delay: 0ms; }
+  .feed-slide, .feed-chip, [data-reveal] .reveal-item, .chat-in, .num-in { transform: none !important; }
+  .num-in { animation-name: fade; }
+  .feed-bar { transform: none !important; }
+  .rank-row, [data-visible] .rank-row { transition: none; }
+  .feed-progress { animation: none; }
+  .press:active { transform: none; }
+  [data-visible] .chat-typing span { animation: none; }
 }

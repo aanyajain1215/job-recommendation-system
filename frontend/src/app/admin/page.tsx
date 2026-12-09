@@ -191,7 +191,7 @@ function StatCard({
         </p>
         <Icon className={`h-4 w-4 ${accent}`} />
       </div>
-      <p className="mt-2 text-2xl font-bold tracking-tight text-zinc-100">{value}</p>
+      <p className="mt-2 text-2xl font-semibold tracking-tight text-zinc-100">{value}</p>
       <p className="mt-1 text-[11px] leading-snug text-zinc-500">{detail}</p>
     </div>
   );
@@ -957,7 +957,7 @@ export default function AdminPage() {
             <ShieldCheck className="h-4 w-4" />
             Admin Console
           </div>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight text-zinc-100">
+          <h1 className="font-display mt-3 text-5xl text-zinc-100">
             Marketplace health
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-zinc-400">
@@ -1017,7 +1017,7 @@ export default function AdminPage() {
                 <Icon className="h-3.5 w-3.5" />
                 {tab.label}
                 {badge !== undefined && (
-                  <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                  <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[9px] font-semibold text-white">
                     {badge}
                   </span>
                 )}
@@ -1266,7 +1266,7 @@ export default function AdminPage() {
                       key={status}
                       className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] ${
                         status === "hired"
-                          ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                          ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
                           : "border-zinc-800 bg-zinc-950/60 text-zinc-300"
                       }`}
                     >
@@ -1396,7 +1396,7 @@ export default function AdminPage() {
                           <div className="flex items-center gap-2">
                             <span className="font-semibold text-zinc-100">{name}</span>
                             {isSelf && (
-                              <span className="rounded bg-rose-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-rose-300">
+                              <span className="rounded bg-rose-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-rose-300">
                                 You
                               </span>
                             )}
@@ -1605,7 +1605,7 @@ export default function AdminPage() {
                           {item.is_verified ? (
                             <BadgeCheck className="h-3.5 w-3.5 text-emerald-400" />
                           ) : (
-                            <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-300">
+                            <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-amber-300">
                               Unverified
                             </span>
                           )}
@@ -2155,7 +2155,7 @@ export default function AdminPage() {
                       <p className="text-[10px] uppercase tracking-wider text-zinc-500">
                         {tile.label}
                       </p>
-                      <p className="mt-1 text-sm font-bold text-zinc-100">{tile.value}</p>
+                      <p className="mt-1 text-sm font-semibold text-zinc-100">{tile.value}</p>
                     </div>
                   ))}
                 </div>

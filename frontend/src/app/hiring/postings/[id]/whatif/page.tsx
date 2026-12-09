@@ -248,11 +248,11 @@ export default function WhatIfPage() {
       </Link>
 
       <div className="mt-4">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+        <div className="eyebrow flex items-center gap-2 [&_svg]:hidden">
           <Wand2 className="h-4 w-4" />
           What-If relaxer
         </div>
-        <h1 className="mt-1 truncate text-2xl font-bold tracking-tight text-zinc-100 sm:text-3xl">
+        <h1 className="mt-2 truncate text-2xl font-semibold tracking-tight text-zinc-100 sm:text-3xl">
           {loading ? "Loading…" : result?.title ?? job?.title ?? "Posting"}
         </h1>
       </div>
@@ -494,7 +494,7 @@ export default function WhatIfPage() {
                     <div className="text-[11px] uppercase tracking-wider text-zinc-600">
                       Current
                     </div>
-                    <div className="text-3xl font-bold tabular-nums text-zinc-400">
+                    <div className="text-3xl font-semibold tabular-nums text-zinc-400">
                       {result?.reach_before ?? 0}
                     </div>
                   </div>
@@ -503,7 +503,7 @@ export default function WhatIfPage() {
                     <div className="text-[11px] uppercase tracking-wider text-zinc-600">
                       Simulated
                     </div>
-                    <div className="text-3xl font-bold tabular-nums text-zinc-100">
+                    <div className="text-3xl font-semibold tabular-nums text-zinc-100">
                       {result?.reach_after ?? 0}
                     </div>
                   </div>
@@ -524,11 +524,11 @@ export default function WhatIfPage() {
                   {result && result.applicants_scored > 0 ? (
                     <>
                       <div className="mt-3 flex items-end gap-3">
-                        <span className="text-2xl font-bold tabular-nums text-zinc-400">
+                        <span className="text-2xl font-semibold tabular-nums text-zinc-400">
                           {result.avg_fit_before?.toFixed(1)}
                         </span>
                         <ArrowRight className="mb-1.5 h-4 w-4 text-zinc-600" />
-                        <span className="text-2xl font-bold tabular-nums text-zinc-100">
+                        <span className="text-2xl font-semibold tabular-nums text-zinc-100">
                           {result.avg_fit_after?.toFixed(1)}
                         </span>
                         {fitDelta != null && (
@@ -556,11 +556,11 @@ export default function WhatIfPage() {
                     JD health
                   </div>
                   <div className="mt-3 flex items-end gap-3">
-                    <span className="text-2xl font-bold tabular-nums text-zinc-400">
+                    <span className="text-2xl font-semibold tabular-nums text-zinc-400">
                       {result?.jd_health_before.toFixed(0)}%
                     </span>
                     <ArrowRight className="mb-1.5 h-4 w-4 text-zinc-600" />
-                    <span className="text-2xl font-bold tabular-nums text-zinc-100">
+                    <span className="text-2xl font-semibold tabular-nums text-zinc-100">
                       {result?.jd_health_after.toFixed(0)}%
                     </span>
                     <span className="mb-1.5">

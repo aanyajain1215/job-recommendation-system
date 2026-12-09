@@ -108,11 +108,11 @@ export default function CompanyProfilePage() {
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
       <div>
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+        <div className="eyebrow flex items-center gap-2 [&_svg]:hidden">
           <Building2 className="h-4 w-4" />
           Company
         </div>
-        <h1 className="mt-1 text-3xl font-bold tracking-tight text-zinc-100">
+        <h1 className="font-display mt-3 text-5xl text-zinc-100">
           Company profile
         </h1>
         <p className="mt-1 text-sm text-zinc-400">
@@ -127,7 +127,7 @@ export default function CompanyProfilePage() {
       )}
 
       {missing && (
-        <div className="mt-6 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+        <div className="mt-6 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
           <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
           Your account doesn&apos;t have a company profile yet — create one below so your postings
           show a company name.
@@ -256,7 +256,7 @@ export default function CompanyProfilePage() {
                   }}
                 />
               ) : (
-                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-gradient-to-br from-teal-400/80 to-cyan-600/80 text-zinc-950">
+                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-zinc-100 text-zinc-950">
                   <Building2 className="h-6 w-6" />
                 </div>
               )}

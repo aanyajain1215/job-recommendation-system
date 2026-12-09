@@ -150,7 +150,7 @@ export default function PostingDetailPage() {
                 </span>
               )}
             </div>
-            <h1 className="mt-3 text-2xl font-bold tracking-tight text-zinc-100 sm:text-3xl">
+            <h1 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-100 sm:text-3xl">
               {job.title}
             </h1>
             <div className="mt-2 flex items-center gap-1.5 text-sm text-zinc-400">

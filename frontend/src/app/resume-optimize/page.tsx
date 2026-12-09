@@ -74,11 +74,11 @@ export default function ResumeOptimizePage() {
   return (
     <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
       <div className="border-b border-zinc-800/80 pb-6">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+        <div className="eyebrow flex items-center gap-2 [&_svg]:hidden">
           <FileSearch className="h-4 w-4" />
           AI Resume Check
         </div>
-        <h1 className="mt-1 text-3xl font-bold tracking-tight text-zinc-100">
+        <h1 className="font-display mt-3 text-5xl text-zinc-100">
           ATS Compatibility & Bullet Suggestions
         </h1>
         <p className="mt-1 max-w-2xl text-sm text-zinc-400">
@@ -153,7 +153,7 @@ export default function ResumeOptimizePage() {
                   <FileSearch className="h-4 w-4 text-teal-400" />
                   ATS checks
                 </h2>
-                <span className="rounded-full bg-zinc-800 px-3 py-1 text-xs font-bold text-zinc-100">
+                <span className="rounded-full bg-zinc-800 px-3 py-1 text-xs font-semibold text-zinc-100">
                   {result.ats.ats_score}/100
                 </span>
               </div>

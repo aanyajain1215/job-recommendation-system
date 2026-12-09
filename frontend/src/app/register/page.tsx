@@ -4,15 +4,8 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import {
-  ArrowRight,
-  Briefcase,
-  Building2,
-  Check,
-  Lock,
-  Mail,
-  User as UserIcon,
-} from "lucide-react";
+import { ArrowRight, Check } from "lucide-react";
+import { AuthShell, authButtonClass, authInputClass, authLabelClass } from "@/components/auth-shell";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -64,199 +57,97 @@ export default function RegisterPage() {
     }
   };
 
+  const roleOption = (value: "job_seeker" | "employer", title: string, body: string) => {
+    const active = role === value;
+    return (
+      <button
+        type="button"
+        role="radio"
+        aria-checked={active}
+        onClick={() => setRole(value)}
+        className={`relative rounded-xl border p-4 text-left transition-colors ${
+          active ? "border-zinc-100 bg-zinc-900" : "border-zinc-800 bg-zinc-900 hover:border-zinc-700"
+        }`}
+      >
+        <span
+          className={`absolute right-3.5 top-3.5 flex h-4 w-4 items-center justify-center rounded-full border transition-colors ${
+            active ? "border-zinc-100 bg-zinc-100" : "border-zinc-700"
+          }`}
+        >
+          {active && <Check className="h-2.5 w-2.5 stroke-[3] text-zinc-950" />}
+        </span>
+        <span className="block text-[15px] font-medium text-zinc-100">{title}</span>
+        <span className="mt-1 block pr-4 text-sm leading-snug text-zinc-500">{body}</span>
+      </button>
+    );
+  };
+
   return (
-    <div className="flex min-h-[calc(100vh-4rem)] items-center justify-center px-4 py-12 sm:px-6 lg:px-8">
-      <div className="w-full max-w-lg space-y-8 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-8 backdrop-blur-xl shadow-2xl shadow-black/40">
-        <div className="text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-teal-500/10 text-teal-400 ring-1 ring-teal-500/30">
-            <Briefcase className="h-6 w-6" />
+    <AuthShell
+      title="Create your account"
+      subtitle="Takes a minute. No questionnaire — you go straight to your dashboard."
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link href="/login" className="font-medium text-zinc-100 underline decoration-zinc-700 underline-offset-4 hover:decoration-zinc-100">
+            Sign in
+          </Link>
+        </>
+      }
+    >
+      {error && (
+        <div role="alert" className="mb-5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-3 text-sm text-rose-300">
+          {error}
+        </div>
+      )}
+
+      <div role="radiogroup" aria-label="Account type" className="grid grid-cols-2 gap-3">
+        {roleOption("job_seeker", "I'm job hunting", "Ranked matches and skill gaps")}
+        {roleOption("employer", "I'm hiring", "Post roles, review applicants")}
+      </div>
+
+      <form className="mt-6 space-y-5" onSubmit={handleSubmit}>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="first" className={authLabelClass}>First name</label>
+            <input id="first" type="text" autoComplete="given-name" value={firstName} onChange={(e) => setFirstName(e.target.value)} placeholder="Rohan" className={authInputClass} />
           </div>
-          <h2 className="mt-4 text-2xl font-bold tracking-tight text-zinc-100">
-            Create your account
-          </h2>
-          <p className="mt-1.5 text-sm text-zinc-400">
-            Create your account to find roles matched to your skills
-          </p>
+          <div>
+            <label htmlFor="last" className={authLabelClass}>Last name</label>
+            <input id="last" type="text" autoComplete="family-name" value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="Sharma" className={authInputClass} />
+          </div>
         </div>
 
-        {error && (
-          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3.5 text-sm text-rose-300">
-            {error}
+        {role === "employer" && (
+          <div>
+            <label htmlFor="company" className={authLabelClass}>Company name</label>
+            <input id="company" type="text" autoComplete="organization" required value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Acme Technologies" className={authInputClass} />
           </div>
         )}
 
-        {/* Role Selector */}
-        <div className="space-y-2">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            I am joining as a
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setRole("job_seeker")}
-              className={`relative flex flex-col items-start rounded-xl border p-4 text-left transition-all ${
-                role === "job_seeker"
-                  ? "border-teal-500/80 bg-teal-500/10 text-zinc-100 shadow-sm ring-1 ring-teal-500/40"
-                  : "border-zinc-800 bg-zinc-950/40 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
-              }`}
-            >
-              <div className="flex w-full items-center justify-between">
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-500/20 text-teal-300">
-                  <UserIcon className="h-4 w-4" />
-                </span>
-                {role === "job_seeker" && (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-400 text-zinc-950">
-                    <Check className="h-3 w-3 stroke-[3]" />
-                  </span>
-                )}
-              </div>
-              <p className="mt-3 font-semibold text-sm text-zinc-100">Job Seeker</p>
-              <p className="mt-0.5 text-xs text-zinc-400">
-                Explore AI-matched roles and track every application
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setRole("employer")}
-              className={`relative flex flex-col items-start rounded-xl border p-4 text-left transition-all ${
-                role === "employer"
-                  ? "border-indigo-500/80 bg-indigo-500/10 text-zinc-100 shadow-sm ring-1 ring-indigo-500/40"
-                  : "border-zinc-800 bg-zinc-950/40 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
-              }`}
-            >
-              <div className="flex w-full items-center justify-between">
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/20 text-indigo-300">
-                  <Building2 className="h-4 w-4" />
-                </span>
-                {role === "employer" && (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-400 text-zinc-950">
-                    <Check className="h-3 w-3 stroke-[3]" />
-                  </span>
-                )}
-              </div>
-              <p className="mt-3 font-semibold text-sm text-zinc-100">Employer</p>
-              <p className="mt-0.5 text-xs text-zinc-400">
-                Post open roles and review matched applicants
-              </p>
-            </button>
-          </div>
+        <div>
+          <label htmlFor="email" className={authLabelClass}>Email</label>
+          <input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" className={authInputClass} />
         </div>
 
-        <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400">
-                First name
-              </label>
-              <input
-                type="text"
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                placeholder="Aanya"
-                className="mt-1.5 block w-full rounded-lg border border-zinc-800 bg-zinc-950/70 py-2.5 px-3 text-sm text-zinc-100 placeholder-zinc-500 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 transition-colors"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400">
-                Last name
-              </label>
-              <input
-                type="text"
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                placeholder="Sharma"
-                className="mt-1.5 block w-full rounded-lg border border-zinc-800 bg-zinc-950/70 py-2.5 px-3 text-sm text-zinc-100 placeholder-zinc-500 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 transition-colors"
-              />
-            </div>
-          </div>
+        <div>
+          <label htmlFor="password" className={authLabelClass}>
+            Password <span className="font-normal text-zinc-500">· at least 8 characters</span>
+          </label>
+          <input id="password" type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className={authInputClass} />
+        </div>
 
-          {role === "employer" && (
-            <div>
-              <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400">
-                Company Name *
-              </label>
-              <div className="relative mt-1.5 rounded-lg shadow-sm">
-                <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-zinc-500">
-                  <Building2 className="h-4 w-4" />
-                </div>
-                <input
-                  type="text"
-                  required
-                  value={companyName}
-                  onChange={(e) => setCompanyName(e.target.value)}
-                  placeholder="e.g. Acme AI Technologies"
-                  className="block w-full rounded-lg border border-zinc-800 bg-zinc-950/70 py-2.5 pl-9 pr-3 text-sm text-zinc-100 placeholder-zinc-500 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 transition-colors"
-                />
-              </div>
-            </div>
+        <button type="submit" disabled={isSubmitting} className={authButtonClass}>
+          {isSubmitting ? (
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-zinc-950 border-t-transparent" />
+          ) : (
+            <>
+              Create account
+              <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+            </>
           )}
-
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400">
-              Email address *
-            </label>
-            <div className="relative mt-1.5 rounded-lg shadow-sm">
-              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-zinc-500">
-                <Mail className="h-4 w-4" />
-              </div>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
-                className="block w-full rounded-lg border border-zinc-800 bg-zinc-950/70 py-2.5 pl-9 pr-3 text-sm text-zinc-100 placeholder-zinc-500 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 transition-colors"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400">
-              Password (min 8 characters) *
-            </label>
-            <div className="relative mt-1.5 rounded-lg shadow-sm">
-              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-zinc-500">
-                <Lock className="h-4 w-4" />
-              </div>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="block w-full rounded-lg border border-zinc-800 bg-zinc-950/70 py-2.5 pl-9 pr-3 text-sm text-zinc-100 placeholder-zinc-500 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 transition-colors"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="group relative flex w-full justify-center items-center gap-2 rounded-lg bg-teal-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 shadow-md shadow-teal-500/20 hover:bg-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-400 disabled:opacity-50 active:scale-[0.99] transition-all"
-          >
-            {isSubmitting ? (
-              <div className="h-5 w-5 animate-spin rounded-full border-2 border-zinc-950 border-t-transparent" />
-            ) : (
-              <>
-                Create Account
-                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-              </>
-            )}
-          </button>
-        </form>
-
-        <p className="text-center text-xs text-zinc-400">
-          Already have an account?{" "}
-          <Link
-            href="/login"
-            className="font-medium text-teal-400 hover:text-teal-300 underline-offset-4 hover:underline"
-          >
-            Sign in here
-          </Link>
-        </p>
-      </div>
-    </div>
+        </button>
+      </form>
+    </AuthShell>
   );
 }

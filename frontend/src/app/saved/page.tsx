@@ -112,11 +112,11 @@ export default function SavedJobsPage() {
   return (
     <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
       <div className="border-b border-zinc-800/80 pb-6">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+        <div className="eyebrow flex items-center gap-2 [&_svg]:hidden">
           <BookmarkCheck className="h-4 w-4" />
           Saved for later
         </div>
-        <h1 className="mt-1 text-3xl font-bold tracking-tight text-zinc-100">Saved Jobs</h1>
+        <h1 className="font-display mt-3 text-5xl text-zinc-100">Saved Jobs</h1>
         <p className="mt-1 text-sm text-zinc-400">
           Bookmark roles now and apply whenever you&apos;re ready.
         </p>

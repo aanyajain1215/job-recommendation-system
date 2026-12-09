@@ -54,7 +54,7 @@ function SkillRow({ row, tone }: { row: SuitabilitySkill; tone: "verified" | "un
             {" · "}
             {exp ? (
               <>
-                {exp} experience → <span className="text-amber-200">{cap(row.experience_level)}</span>
+                {exp} experience → <span className="text-amber-300">{cap(row.experience_level)}</span>
               </>
             ) : (
               <span className="text-zinc-500">Experience not set</span>

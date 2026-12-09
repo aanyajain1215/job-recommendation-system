@@ -78,7 +78,7 @@ function Kpi({
       <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-zinc-500">
         {icon} {label}
       </div>
-      <div className="mt-2 text-2xl font-bold text-zinc-100">{value}</div>
+      <div className="mt-2 text-2xl font-semibold text-zinc-100">{value}</div>
       {hint && <div className="mt-0.5 text-[11px] text-zinc-500">{hint}</div>}
     </div>
   );
@@ -127,11 +127,11 @@ export default function PerformancePage() {
       </Link>
 
       <div className="mt-4">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-400">
+        <div className="eyebrow flex items-center gap-2 [&_svg]:hidden">
           <BarChart3 className="h-4 w-4" />
           Performance
         </div>
-        <h1 className="mt-1 truncate text-2xl font-bold tracking-tight text-zinc-100 sm:text-3xl">
+        <h1 className="mt-2 truncate text-2xl font-semibold tracking-tight text-zinc-100 sm:text-3xl">
           {loading ? "Loading…" : perf?.title ?? "Posting"}
         </h1>
       </div>
@@ -213,7 +213,7 @@ export default function PerformancePage() {
                       key={d.date}
                       title={`${d.date}: ${d.count} application${d.count === 1 ? "" : "s"}`}
                       className={`flex-1 rounded-t transition-all ${
-                        d.count === 0 ? "bg-zinc-800" : "bg-gradient-to-t from-teal-600 to-teal-400"
+                        d.count === 0 ? "bg-zinc-800" : "bg-zinc-100"
                       }`}
                       style={{ height: `${h}%` }}
                     />

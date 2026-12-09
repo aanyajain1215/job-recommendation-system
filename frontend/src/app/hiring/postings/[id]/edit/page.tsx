@@ -177,7 +177,7 @@ export default function EditPostingPage() {
         Back to posting
       </Link>
 
-      <h1 className="mt-4 text-3xl font-bold tracking-tight text-zinc-100">Edit posting</h1>
+      <h1 className="font-display mt-4 text-5xl text-zinc-100">Edit posting</h1>
       <p className="mt-1 text-sm text-zinc-400">
         Changes apply immediately to your live listing.
       </p>

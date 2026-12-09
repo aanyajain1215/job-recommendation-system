@@ -440,7 +440,7 @@ export default function ProfilePage() {
     <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-zinc-800/80 pb-6">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-zinc-100 flex items-center gap-2">
+          <h1 className="font-display flex items-center gap-2 text-5xl text-zinc-100 [&_svg]:hidden">
             <UserIcon className="h-7 w-7 text-teal-400" />
             Profile Builder & Resume
           </h1>
