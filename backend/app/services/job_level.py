@@ -8,7 +8,9 @@ their weighted ensemble). The text format is the trainer's
 (`"{title}. {description[:4000]}"`) so serving matches training.
 
 Loads lazily and once per process; if the artifact is missing it returns
-None and callers use the regex `map_seniority` result.
+None and callers use the regex `map_seniority` result. If the fine-tuned
+weights are missing (they are git-ignored for size) but the TF-IDF model is
+present, the ensemble falls back to the TF-IDF model alone, with a warning.
 """
 
 from __future__ import annotations
@@ -69,14 +71,25 @@ def _load() -> dict | None:
 
             st["tfidf"] = joblib.load(ARTIFACTS / m["tfidf"])
         if m["served"] in ("bge_finetuned", "ensemble"):
-            import torch
-            from transformers import AutoModelForSequenceClassification, AutoTokenizer
+            try:
+                import torch
+                from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-            path = ARTIFACTS / m["model_dir"]
-            st["tok"] = AutoTokenizer.from_pretrained(path)
-            st["bge"] = AutoModelForSequenceClassification.from_pretrained(path).to(device).eval()
-            st["device"] = device
+                device = "cuda" if torch.cuda.is_available() else "cpu"
+                path = ARTIFACTS / m["model_dir"]
+                st["tok"] = AutoTokenizer.from_pretrained(path)
+                st["bge"] = AutoModelForSequenceClassification.from_pretrained(path).to(device).eval()
+                st["device"] = device
+            except Exception:  # noqa: BLE001 - weights absent or unreadable
+                st.pop("tok", None)
+                if "tfidf" not in st:
+                    log.warning("job-level model weights not loadable at %s; using the regex fallback",
+                                ARTIFACTS / m["model_dir"], exc_info=True)
+                    _state = {}
+                    return None
+                log.warning("job-level BGE weights not loadable at %s; serving the TF-IDF model alone",
+                            ARTIFACTS / m["model_dir"], exc_info=True)
+                st["manifest"] = {**m, "served": "tfidf_lr"}
         _state = st
         return st
 

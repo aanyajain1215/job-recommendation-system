@@ -533,3 +533,21 @@ def test_text_fit_is_monotone_in_the_served_model():
                 candidate_degree=None, reference_year=2026)
     p, _ = m.predict([cf.build(text_fit=t, **base) for t in np.linspace(0, 1, 11)], {})
     assert np.all(np.diff(p) >= -1e-12)
+
+
+def test_job_level_falls_back_to_tfidf_when_bge_weights_are_missing(tmp_path, monkeypatch):
+    """The fine-tuned weights are git-ignored: a fresh clone must still serve job levels."""
+    from app.services import job_level
+
+    real = json.loads(job_level.MANIFEST.read_text(encoding="utf-8"))
+    if real.get("served") != "ensemble" or not (job_level.ARTIFACTS / real["tfidf"]).exists():
+        pytest.skip("job-level ensemble artifact not installed")
+    manifest = tmp_path / "job_level.json"
+    manifest.write_text(json.dumps({**real, "model_dir": str(tmp_path / "no_weights_here")}), encoding="utf-8")
+    monkeypatch.setattr(job_level, "MANIFEST", manifest)
+    monkeypatch.setattr(job_level, "_state", None)
+    monkeypatch.setattr(job_level, "_cache", type(job_level._cache)())
+    probs = job_level.predict_proba([("Senior Backend Engineer", "8+ years building distributed systems.")])
+    assert probs is not None and probs.shape == (1, len(job_level.LABELS))
+    assert abs(float(probs.sum()) - 1.0) < 1e-6
+    assert job_level._state["manifest"]["served"] == "tfidf_lr" and "bge" not in job_level._state

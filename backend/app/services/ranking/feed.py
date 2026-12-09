@@ -8,8 +8,10 @@ seeker's preferred locations). Ranking is the learned models only:
                    candidate), the same number the employer sees;
 * Adzuna jobs   -> `external.rank_external` = P(fit) x P(apply).
 
-Strong match (both kinds use each model's own decision boundary):
-  native:  P(shortlist) >= 1/2 (more likely shortlisted than passed over);
+Strong match:
+  native:  P(shortlist) >= that of the job's reference candidate (every
+           required skill verified at the required level, ordinary test
+           result, no nice-to-haves, the user's own career stage);
   Adzuna:  P(fit) >= the validation-chosen cut-off and P(apply) >= 1/2.
 
 Order: native strong matches, then Adzuna strong matches, each by score.
