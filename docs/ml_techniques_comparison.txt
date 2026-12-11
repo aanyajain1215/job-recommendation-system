@@ -1,0 +1,874 @@
+==============================================================================
+ ML TECHNIQUES COMPARISON - FINAL PROJECT
+ JobRec: Multi-Agent Career & Internship Recommender
+ Why each technique was chosen, what the alternatives are, and how they
+ compare on the project's own data
+==============================================================================
+
+Prepared: 10 December 2026 (final project state: branch verfiy-skill-V2,
+          commit 4521955, migration 0021_ranking_overhaul)
+Previous edition: 3 December 2026 (branch verify-skill, models M0-M5 only)
+
+Sources used:
+  (a) the project source code under backend/ (read only)
+  (b) "Literature Review/3_Literature_Survey_Updated.docx" (references [1]-[24])
+  (c) the model selection reports written by the training scripts,
+      backend/ml/reports/*.json (criteria_ranker_report,
+      criteria_ranker_selection, job_level_classifier_report,
+      experience_prior_report, conjoint_report, irt_report)
+  (d) the committed evaluation artifacts under backend/ml/artifacts/
+  (e) the isolated experiments run for the previous edition (section 13);
+      they cover the legacy models M0-M5 and were not re-run.
+
+------------------------------------------------------------------------------
+ HOW TO READ THE EVIDENCE TAGS
+------------------------------------------------------------------------------
+  [REPORT]      From a model-selection report written by the project's own
+                training script (backend/ml/reports/). Every candidate in a
+                report used the same split, the same features and the same
+                metric code; the winner was picked on VALIDATION data and the
+                test set was used once.
+  [EXPERIMENT]  Measured for the previous edition of this document with the
+                project's own splits, artifacts and metric functions.
+  [ARTIFACT]    From an evaluation file committed in the project.
+  [PAPER]       A finding reported by a paper in the Literature Review; not
+                measured on our data.
+  [THEORETICAL] Expected behaviour from how the method works; no measurement
+                was possible (reason given each time).
+
+------------------------------------------------------------------------------
+ MODELS COVERED
+------------------------------------------------------------------------------
+ Final ranking models (the ranking overhaul, "components" in the code):
+  C1  Criteria fit ranker for Adzuna jobs: LightGBM LambdaRank, monotone
+  C2  Job-level classifier: fine-tuned BGE + TF-IDF ensemble
+  C3  Conjoint preference models: recruiter P(shortlist), seeker P(apply)
+  C4  IRT scoring of skill tests (implemented, waiting for data)
+  C5  Experience prior: monotone-spline ordinal logit
+ Text and support models still in use:
+  M0  BGE bi-encoder retrieval + fine-tuned cross-encoder (text fit, C1 input)
+  M1  GraphSAGE skill graph (skill-gap page and roadmap)
+  M5  Agentic Planner-Critic learning roadmap
+ Legacy models (no longer rank the feed; kept for the record):
+  M2  DCN-v2 ranker, M3 isotonic calibrator, M4 NeuralUCB bandit
+
+ How they fit together:
+  Native job  : C2 (blank required levels) + C5/C4 (skill evidence)
+                -> C3 recruiter -> P(shortlist), shown if >= the job's bar
+  Adzuna job  : M0 cross-encoder + C2 + profile facts -> C1 -> P(fit);
+                C3 seeker -> P(apply); shown if P(fit) >= 0.499 and
+                P(apply) >= 0.5
+
+
+==============================================================================
+ 1. METRIC GLOSSARY
+==============================================================================
+Ranking (C1, M0, M2). A "query" is one job (C1, M0) or one user (M2):
+  NDCG@k   Normalised Discounted Cumulative Gain over the top k. Graded
+           relevance discounted by log2(rank+1), divided by the best possible
+           order. 1.0 = perfect. Rewards the MOST relevant items at the top.
+  MRR@10   1/rank of the first relevant item, averaged.
+  AUC      Probability that a random positive scores above a random negative;
+           0.5 = chance. "any fit" = {Potential, Good} vs No fit;
+           "good fit" = Good vs the rest.
+  Spearman Rank correlation between score and the 0/1/2 label.
+
+Classification (C2, C5):
+  Macro-F1        F1 averaged over classes, so rare classes count equally.
+  Accuracy        share of exactly right predictions.
+  Within-one      share predicted at most one level away (ordered classes).
+  QWK             Quadratic weighted kappa: agreement for ordered classes,
+                  penalising far misses more; 0 = chance, 1 = perfect.
+  Log loss        negative log-likelihood of the true class; judges the whole
+                  probability distribution. Lower is better.
+
+Calibration (C1, M3):
+  ECE      Expected Calibration Error, 10 bins. Lower is better.
+  Brier    mean squared error of the probability. Lower is better.
+
+Choice models (C3):
+  Log-likelihood, BIC   fit on the estimation tasks; BIC penalises the number
+                        of parameters (lower BIC is better).
+  rho^2                 McFadden pseudo-R^2 (1 - LL/LL_null).
+  Holdout hit rate      share of the 2 fixed holdout tasks (never used for
+                        fitting) where the model's most likely option was the
+                        one chosen. Chance = 1/3 (A, B, neither).
+
+IRT (C4):
+  Parameter recovery    simulate answers from known parameters on the real
+                        design, refit, and report bias and RMSE.
+
+Graph (M1), bandit (M4), roadmap (M5): as in sections 8-11.
+
+
+==============================================================================
+ 2. C1 - FIT RANKER FOR ADZUNA JOBS
+==============================================================================
+
+2.1 Current technique
+---------------------
+ - LightGBM with the LambdaRank objective (gradient-boosted trees fitted to
+   NDCG-shaped pairwise gradients, grouped by job), with MONOTONE constraints
+   on skill coverage and text fit: more matching skills or a better text fit
+   can never lower the score.
+ - Inputs: 18 criteria features built by app/services/criteria_features.py
+   (the same function in training and serving): skill coverage, cross-encoder
+   text fit, candidate degree / required degree / gap / "or equivalent",
+   candidate years / required years / gap (with "known" flags), years since
+   graduation, fresher wording, and two job-level features from C2.
+ - Data: Resume-JD Fit [24], split BY JOB: 5,398 / 843 / 1,759 pairs
+   (238 / 42 / 71 jobs). Training rows get cross-fitted text-fit scores
+   (5 job-grouped folds), so the model cannot learn to over-trust a
+   cross-encoder that has seen those rows.
+ - Tuning: 40 Optuna trials per model on validation NDCG@10.
+   Served: learning rate 0.129, 9 leaves, min_child_samples 21, 302 rounds.
+ - Calibration: Platt scaling P = sigmoid(0.665 s - 0.367), fitted on
+   validation (see section 9.3 for why Platt rather than isotonic).
+ - Strong cut-off 0.499, chosen on validation (max F0.5 for "Good fit").
+ - Explanations: TreeSHAP (LightGBM pred_contrib), grouped per criterion.
+ - Code: backend/ml/train_criteria_ranker.py, app/services/ranking/external.py,
+   artifacts criteria_ranker_v2.json + criteria_ranker_v2_lgbm.txt.
+
+2.2 Why it was selected
+-----------------------
+ - The selection rule was fixed before training: the full model with the
+   highest VALIDATION NDCG@10 wins; ablations and single-signal baselines are
+   excluded. LightGBM won (0.829).
+ - It agrees with the previous edition's finding on M2: on dense,
+   hand-engineered tabular features, a gradient-boosted LambdaRank model
+   beat the neural DCN-v2 by +0.041 NDCG@10 (section 9.2). Trees model
+   thresholds and step effects (degree gaps, years gaps) natively.
+ - Monotone constraints keep the model sensible for users and recruiters
+   (adding a skill can never hurt) at no measurable cost.
+ - TreeSHAP gives exact per-feature contributions, so the "Why this match"
+   breakdown and the admin multipliers work on the model's own numbers.
+
+2.3 Advantages and limitations
+------------------------------
+ + Best validation and test NDCG@10 of the full models (table 2.5); the gain
+   over the interpretable EG-NAM is significant on test.
+ + Exact explanations; admin multipliers of 1.0 reproduce the model exactly.
+ - The dataset is small (238 training jobs). The 95% CI of the served
+   model's test NDCG@10 is wide: [0.719, 0.829].
+ - Text fit generalises only moderately (test AUC 0.63) and is the largest
+   share of the explanation (35%).
+ - "Good fit" is hard to separate from "Potential fit": precision 0.33 at
+   the cut-off (base rate 0.26).
+ - Adzuna gives only a description snippet, so degree and years
+   requirements are often unknown at serving time.
+
+2.4 Alternatives compared  [REPORT]
+-----------------------------------
+ ALT-C1-1  XGBoost rank:ndcg - another boosted-tree ranker (depth 4,
+           531 rounds). Same family as ours; tests the implementation.
+ ALT-C1-2  MLP (128-64) - a plain neural network on the same features.
+ ALT-C1-3  EG-NAM - an Explainable Gated Neural Additive Model: one small
+           network per feature plus a few learned pairwise terms and an
+           eligibility gate; fully additive, so each criterion's effect is a
+           plotted curve. It was the project's first served fit model
+           (criteria_ranker_v1, now the fallback).
+ ALT-C1-4  EBM - Explainable Boosting Machine (interpret-core), a boosted
+           additive model with 10 interactions.
+ ALT-C1-5  Logistic regression (C = 0.01) - linear baseline.
+ ALT-C1-6  Single signals: cross-encoder text fit only; skill coverage only.
+ ALT-C1-7  LLM-based fit scoring ([8], [9], [13]) -> THEORETICAL. Not run:
+           it needs paid API calls over 2,602 val+test pairs, is slow per
+           pair, and [9] reports hallucination risk.
+
+2.5 Comparative evaluation  [REPORT]
+------------------------------------
+Same job-grouped split, same 18 features, same metric code. Validation
+decides; test reported once.
+
+ Model                          Val      Test     Test    Test AUC  Test AUC  Test
+                                NDCG@10  NDCG@10  NDCG@5  any fit   good fit  Spearman
+ -----------------------------  -------  -------  ------  --------  --------  --------
+ LightGBM LambdaRank, monotone  0.829    0.776    0.764   0.673     0.613     0.281
+   [SERVED]
+ XGBoost rank:ndcg              0.826    0.755    0.748   0.663     0.598     0.258
+ MLP                            0.794    0.718    0.708   0.622     0.538     0.171
+ Cross-encoder text fit only    0.784    0.694     -      0.631      -         -
+ EG-NAM (previous served)       0.777    0.735    0.723   0.609     0.584     0.185
+ Logistic regression            0.775    0.709    0.697   0.626     0.561     0.190
+ Skill coverage only            0.773    0.691     -      0.531      -         -
+ EBM                            0.739    0.768    0.758   0.684     0.642     0.313
+
+Paired bootstrap over test jobs, NDCG@10 [REPORT]:
+ LightGBM - EG-NAM = +0.041, 95% CI [+0.003, +0.077], p = 0.018 (one-sided).
+ Against EG-NAM, the other models' differences were not significant
+ (XGBoost +0.020, p = 0.15; EBM +0.033, p = 0.12; MLP -0.017; logistic
+ regression -0.027, p = 0.09).
+
+Ablations of the EG-NAM (drop one criterion, retrain), test NDCG@10
+[REPORT]:
+
+ Dropped               Test NDCG@10   Loss vs full   95% CI of loss     p
+ --------------------  ------------   ------------   ----------------   -----
+ (full EG-NAM)            0.735            -               -              -
+ text fit                 0.679          0.056       [0.009, 0.098]     0.011
+ eligibility gate         0.710          0.025       [0.004, 0.049]     0.009
+ experience               0.711          0.024       [0.006, 0.046]     0.005
+ graduation year          0.729          0.006       [-0.004, 0.022]    0.17
+ job level (C2)           0.729          0.006       [-0.001, 0.019]    0.18
+ pairwise terms           0.730          0.005       [-0.003, 0.019]    0.25
+ education                0.734          0.001       [-0.008, 0.010]    0.39
+
+Calibration of the served model on test [REPORT]: ECE 0.073 (soft labels),
+Brier 0.168 (soft); any-fit ECE 0.105, log loss 0.668.
+
+2.6 Which performs better, and why
+----------------------------------
+ - The two boosted-tree rankers lead on validation (0.829, 0.826), and
+   LightGBM also leads on test NDCG@10 and NDCG@5. LambdaRank optimises an
+   NDCG-shaped objective directly, and trees fit the step-like effects of
+   gaps and coverage.
+ - EBM is the one surprise: lowest on validation (0.739) but second on test
+   NDCG@10 (0.768) and best on test AUC and Spearman. With 42 validation
+   jobs the ranking of close models is noisy. Selection by validation was
+   still the right procedure (choosing by test would leak), and the
+   LightGBM-EBM test difference is not significant. EBM is a sensible
+   candidate to re-check when more labelled jobs exist.
+ - The ablations show what the fit depends on: text fit, the eligibility
+   gate and experience matter significantly; education, graduation year and
+   job level add little on THIS data (Resume-JD Fit rarely states them).
+ - Every full model beats text fit alone on validation, so the criteria
+   features add value beyond the cross-encoder.
+
+
+==============================================================================
+ 3. M0 - TEXT MODELS (BI-ENCODER RETRIEVAL + CROSS-ENCODER TEXT FIT)
+==============================================================================
+
+3.1 Current technique and role
+------------------------------
+ - BGE bi-encoder (BAAI/bge-base-en-v1.5 [17]), 768-d, off the shelf:
+   embeds profiles and native jobs for the pgvector KNN retrieval leg. It
+   decides which native jobs get scored, not their score.
+ - Cross-encoder (ms-marco-MiniLM-L-6-v2 fine-tuned on Resume-JD Fit [24]):
+   reads resume and job together; its probability is the "text fit" input
+   of C1. In the previous design it fed the DCN-v2 ranker.
+
+3.2 Why it was selected
+-----------------------
+ - Bi-encoders make retrieval scale [PAPER: Sentence-BERT [16]: an
+   all-pairs BERT comparison of ~65 h becomes ~5 s]. Job vectors are
+   computed once.
+ - A cross-encoder attends across both texts, so it can tell WHICH
+   requirement is met by WHICH experience; fine-tuning on human fit labels
+   made it the best single fit signal (table 3.3).
+
+3.3 Comparative evaluation  [EXPERIMENT, previous edition]
+----------------------------------------------------------
+Resume-JD Fit test split, 1,759 pairs; NDCG per job over 61 jobs.
+
+ Method                       AUC     AUC     Spear-  NDCG@10  Acc    Macro
+                              fit/no  good/   man     per job  3-cls  F1
+                                      rest
+ ---------------------------- ------ ------  ------  -------  -----  -----
+ Fine-tuned cross-enc. [OURS]  0.631  0.595   0.219   0.694    0.408  0.387
+ BGE bi-encoder (zero-shot)    0.619  0.508   0.148   0.737    0.433  0.358
+ Base MS-MARCO cross-encoder   0.556  0.543   0.095   0.679    0.422  0.359
+ Sentence-BERT MiniLM-L6 [16]  0.581  0.517   0.108   0.719    0.407  0.347
+ TF-IDF cosine                 0.577  0.560   0.130   0.669    0.414  0.367
+ BM25                          0.570  0.602   0.149   0.651    0.409  0.340
+ Skill Jaccard (app extractor) 0.531  0.548   0.075   0.665    0.405  0.345
+ LightGBM fusion of all above  0.616  0.569   0.184   0.735    0.404  0.390
+
+ Not run: LLM-based matching ([8], [9], [13]) -> THEORETICAL (cost, latency,
+ hallucination risk).
+
+3.4 Which performs better, and why
+----------------------------------
+ - The fine-tuned cross-encoder is best on fit discrimination (AUC 0.631,
+   Spearman 0.219); zero-shot BGE is best for within-job order (NDCG@10
+   0.737). The two roles are complementary, which is how they are used.
+ - The final project goes one step further than the fusion row: C1 combines
+   the cross-encoder with structured criteria and reaches test NDCG@10 0.776
+   and AUC 0.673 (section 2.5), clearly above every single text signal.
+ - Limit: ~0.3 s per pair on CPU [EXPERIMENT], so text fit is computed only
+   for the postings being ranked; 512-token truncation.
+
+
+==============================================================================
+ 4. C2 - JOB-LEVEL CLASSIFIER (posting text -> seniority)
+==============================================================================
+
+4.1 Current technique
+---------------------
+ - Six ordered classes: Internship, Entry level, Associate, Mid-Senior
+   level, Director, Executive.
+ - Ensemble: 0.55 x fine-tuned BGE-base classifier + 0.45 x TF-IDF logistic
+   regression (weight tuned on validation on a 0.05 grid).
+ - BGE fine-tune: 3 epochs, lr 3e-5, batch 16, max 320 tokens, best epoch 2
+   on validation; 30% of training texts cut to snippet length, because
+   Adzuna returns only a snippet. ~139 min on an RTX 4050.
+ - Data: LinkedIn job postings 2023-2024 (OpenML 45952), the poster's own
+   level as the label; duplicates collapsed; split BY COMPANY:
+   65,820 / 8,506 / 8,728.
+ - Code: backend/ml/train_job_level.py, app/services/job_level.py.
+
+4.2 Why it was selected
+-----------------------
+ - The old rule-based seniority mapper (title keywords + years regex) was
+   too weak to drive "required level" decisions (macro-F1 0.33).
+ - The two models make different errors: TF-IDF keys on exact words
+   ("intern", "VP"), BGE on meaning; their average beats both on
+   validation (0.754 vs 0.748 / 0.682).
+ - Company-disjoint splitting stops the model from memorising a company's
+   template wording.
+
+4.3 Alternatives compared  [REPORT]
+-----------------------------------
+ ALT-C2-1  Rules (map_seniority, the previous production method)
+ ALT-C2-2  TF-IDF + one-vs-rest logistic regression (C = 2)
+ ALT-C2-3  Fine-tuned BGE alone
+ ALT-C2-4  LLM zero-shot classification -> THEORETICAL. Not run: ~8,700
+           test postings x API cost; the label is the poster's own choice,
+           which an LLM cannot read from the text any better than a
+           supervised model.
+
+4.4 Comparative evaluation  [REPORT]
+------------------------------------
+Test split (company-disjoint, 8,728 postings). "Full" = full posting text;
+"Snippet" = first 500 characters (the Adzuna condition).
+
+ Model                    Val     Test macro-F1     Test     Within  QWK     Log
+                          macro-  full   snippet    accuracy one     (full)  loss
+                          F1                        (full)   (full)          (full)
+ -----------------------  ------  -----  -------    -------- ------  ------  ------
+ Ensemble [SERVED]        0.754   0.709  0.701      0.776    0.913   0.786   0.639
+ Fine-tuned BGE           0.748   0.708  0.700      0.772    0.916   0.788   0.668
+ TF-IDF + logistic reg.   0.682   0.657  0.644      0.724    0.868   0.701   0.772
+ Rules (previous)           -     0.327  0.305      0.372    0.615   0.285     -
+
+4.5 Which performs better, and why
+----------------------------------
+ - Both learned models more than double the rules' macro-F1. The rules
+   could not detect "Associate" at all (F1 0.00).
+ - BGE beats TF-IDF by ~0.05 macro-F1; the ensemble's gain over BGE alone
+   is small in F1 (+0.0005) but clear in log loss (0.639 vs 0.668), i.e.
+   its probabilities are better. That matters, because the app uses the
+   probabilities (median required level, P(junior)), not only the top class.
+ - Snippet text costs under 0.01 macro-F1, thanks to the snippet
+   augmentation.
+ - Weakest class: Associate (F1 ~0.3 for TF-IDF): the boundary between
+   Entry, Associate and Mid-Senior is fuzzy even for the posters.
+
+
+==============================================================================
+ 5. C5 - EXPERIENCE PRIOR (months of experience -> skill level)
+==============================================================================
+
+5.1 Current technique
+---------------------
+ - Cumulative (ordinal) logit on a monotone spline of log-years: one
+   increasing curve of years, four ordered levels (beginner, intermediate,
+   advanced, expert).
+ - Rule fixed BEFORE fitting: more experience must never lower
+   P(level >= L) ("monotonicity").
+ - Data: ~39,000 LinkedIn postings that state both the years they require
+   and the seniority; years -> level is the market's own mapping.
+   Company-disjoint 31,213 / 3,854 / 4,034. Years capped at 21 (p99).
+ - Selection rule: lowest validation log loss among MONOTONE models.
+ - Outputs: P(level | months), the profile bands (median level 0-14 months
+   Beginner, 15-29 Intermediate, 30+ Advanced) and the prior for C4.
+ - Code: backend/ml/train_experience_prior.py, app/services/experience_prior.py.
+
+5.2 Why it was selected
+-----------------------
+ - Ordered levels call for an ordinal model; it has far fewer parameters
+   than an unordered one and gives monotone probabilities by construction
+   (with a monotone link).
+ - Log-probabilities are what the downstream models consume (native ranking
+   needs P(level reached), IRT needs a prior), so log loss, not accuracy,
+   is the right selection metric.
+ - It replaces the fixed bands of the original plan (0-2 / 2-4 / 4-7 / 7+
+   years) with bands learned from data.
+
+5.3 Alternatives compared  [REPORT]
+-----------------------------------
+ ALT-C5-1  Ordinal logit on log-years (linear)
+ ALT-C5-2  Ordinal logit on an unconstrained spline
+ ALT-C5-3  Multinomial (unordered) logit on a spline
+ ALT-C5-4  Fixed bands 0-2 / 2-4 / 4-7 / 7+ years (the original plan's
+           hand rule, scored as 0.94 on the band's level)
+ ALT-C5-5  Marginal prior: ignore experience, predict the base rates
+
+5.4 Comparative evaluation  [REPORT]
+------------------------------------
+ Model                        Monotone?   Val log  Test log  Test     Test   Test
+                              (violation  loss     loss      macro-F1 QWK    within
+                               share)                                         one
+ ---------------------------  ----------  -------  --------  -------- -----  ------
+ Ordinal, monotone spline     yes (0)     1.080    1.013     0.294    0.307  0.746
+   [SERVED]
+ Ordinal, log-years           yes (0)     1.093    1.038     0.294    0.307  0.746
+ Ordinal, spline              no (0.8%)   1.060    0.983     0.308    0.349  0.758
+ Multinomial, spline          no (0.7%)   1.051    0.976     0.308    0.349  0.758
+ Fixed bands 0-2/2-4/4-7      yes         2.558    2.372     0.367    0.406  0.851
+ Marginal prior (no years)    -             -      1.110     0.170    0.000  0.670
+
+5.5 Which performs better, and why
+----------------------------------
+ - Among models that obey the monotonicity rule, the monotone spline has
+   the lowest validation and test log loss.
+ - The unconstrained spline and multinomial models fit slightly better
+   (test log loss 0.98) but break monotonicity for ~0.7-0.8% of inputs. A
+   profile where adding a month lowers the expected level would be visible
+   and hard to defend, so they were excluded by the rule set in advance.
+ - The fixed bands have the best macro-F1 and QWK but a log loss more than
+   twice as high: hard bands are confidently wrong for many people. Their
+   hard labels look good on classification metrics, but the ranking uses
+   probabilities.
+ - Experience explains only part of the level (log loss 1.01 vs 1.11 for
+   the marginal prior): years are a weak signal of skill, which is why the
+   recruiter model values a VERIFIED level far more than experience alone
+   (section 6).
+
+
+==============================================================================
+ 6. C3 - CONJOINT PREFERENCE MODELS (recruiter and seeker)
+==============================================================================
+
+6.1 Current technique
+---------------------
+ - Choice-based conjoint analysis: respondents pick between two profiles
+   (job offers for seekers, candidates for recruiters) or "neither". A
+   discrete-choice model estimates the utility (part-worth) of each
+   attribute level.
+ - Seeker model (part A, gives P(apply)): location vs preferred locations,
+   work mode, employment type x career stage, log(salary / expectation).
+   Served: MIXED LOGIT (random coefficients, scrambled Halton draws; 256
+   draws at serving).
+ - Recruiter model (part B, gives P(shortlist)): main-skill evidence
+   (verified above/at/below the required level, experience at/below, not
+   set, missing), nice-to-have skill, test result, career stage x role
+   type. Served: CONDITIONAL LOGIT (MNL).
+ - Data pipeline: de-duplication, quality screening (attention check,
+   straight-lining, "neither" to almost everything), then MNL, MXL and
+   latent-class (2-5 classes) models by maximum likelihood.
+ - Selection rule: hit rate on 2 HOLDOUT tasks every respondent saw and that
+   were never used for fitting.
+ - IMPORTANT: both models are fitted on SYNTHETIC responses (seekers 151
+   usable of 195, recruiters 51 of 63) until the real survey is run; the app
+   says so. The same scripts refit on the real CSV.
+ - Code: backend/ml/conjoint_design.py, conjoint_synthetic.py,
+   conjoint_fit.py; app/services/ranking/conjoint.py.
+
+6.2 Why it was selected
+-----------------------
+ - Neither "would a recruiter shortlist this person" nor "would this person
+   apply" has public labelled data that matches our attributes (verified
+   levels, required levels, career stage, Indian salary ranges). Conjoint
+   analysis measures these trade-offs directly from the decision makers,
+   with a designed (balanced, uncorrelated) set of attribute combinations.
+ - The part-worths are interpretable ("a missing nice-to-have costs as much
+   as ..."), which suits both the "Why this match" card and a recruiter-
+   facing score.
+ - It replaces hand-set weights: every coefficient is estimated.
+ - Not drawn from the Literature Review (which has no conjoint study); it is
+   the standard method for stated preferences in marketing and labour
+   economics.
+
+6.3 Alternatives compared  [REPORT, synthetic data]
+---------------------------------------------------
+ ALT-C3-1  Conditional logit (MNL): one coefficient vector for everyone.
+ ALT-C3-2  Mixed logit (MXL): normally distributed coefficients across
+           respondents (taste heterogeneity), panel structure.
+ ALT-C3-3  Latent-class logit (LC-2 ... LC-5): a few discrete segments.
+ ALT-C3-4  Hand-set weights (the old 8-component scorer) -> not comparable
+           on choice data; replaced by design.
+ ALT-C3-5  Learning preferences from behaviour (clicks, applies; the M4
+           approach) -> THEORETICAL for now: the app has only a handful of
+           real applications, and behaviour is confounded by what was
+           shown.
+
+6.4 Comparative evaluation  [REPORT]
+------------------------------------
+Seeker model (151 respondents, 12 estimation tasks each; chance hit 0.333)
+
+ Model   Params  Log-lik    BIC      rho^2   Holdout hit   Holdout log-lik
+ ------  ------  --------   ------   -----   -----------   ---------------
+ MXL       23    -1632.7    3438.0   0.180     0.560          -294.0   [SERVED]
+ LC-5      79    -1543.9    3680.6   0.224     0.560          -331.3
+ LC-4      63    -1571.2    3615.1   0.211     0.546          -298.7
+ LC-3      47    -1610.6    3573.8   0.191     0.536          -298.0
+ LC-2      31    -1660.5    3553.6   0.166     0.513          -311.8
+ MNL       15    -1723.1    3558.7   0.134     0.487          -316.2
+
+Recruiter model (51 respondents, 10 estimation tasks each)
+
+ Model   Params  Log-lik    BIC      rho^2   Holdout hit   Holdout log-lik
+ ------  ------  --------   ------   -----   -----------   ---------------
+ MNL       22    -382.8     902.9    0.317     0.608          -95.5    [SERVED]
+ MXL       34    -381.6     975.3    0.319     0.598          -95.9
+ LC-2      45    -355.0     990.6    0.366     0.529         -168.6
+ LC-4      91    -315.0    1197.3    0.438     0.529         -201.3
+ LC-3      68    -336.6    1097.2    0.399     0.490         -173.9
+ LC-5     114    -287.3    1285.4    0.487     0.490         -244.1
+
+Recovery check (synthetic ground truth known): estimated part-worths vs true
+values, Pearson r = 0.998 (seekers), 0.985 (recruiters).
+Attribute importance: seekers salary 42%, location 23%, job type 21%, work
+mode 14%; recruiters main skill 63%, nice-to-have 17%, test result 10%,
+career stage 10%.
+
+6.5 Which performs better, and why
+----------------------------------
+ - Seekers: MXL has the best BIC and the best holdout log-likelihood, and
+   ties LC-5 on hit rate with 56 fewer parameters. Seekers differ
+   continuously in how much they care about salary (SD of the salary
+   coefficient 2.77, about its mean), which a mixed logit captures and
+   one MNL cannot.
+ - Recruiters: with only 51 respondents, MNL wins on hit rate, BIC and
+   holdout log-likelihood; MXL's extra 12 SD parameters add nothing
+   (log-lik gain 1.2). Latent-class models fit the estimation data better
+   (higher rho^2) but collapse on holdout: classic overfitting.
+ - Caveat: these comparisons are on synthetic data built from a known
+   model, so they show the pipeline works and is selective, not what real
+   recruiters or seekers prefer.
+
+
+==============================================================================
+ 7. C4 - IRT SCORING OF SKILL TESTS
+==============================================================================
+
+7.1 Current technique
+---------------------
+ - Explanatory 2-parameter IRT with known guessing (4 options):
+     P(correct) = 0.25 + 0.75 * sigmoid(a_type * (theta - b_level - g_type))
+   Difficulty comes from the question's LEVEL and TYPE, not from each
+   question, because the LLM writes new questions for every test.
+ - Verified at level L = ability at which 5 of 8 questions at L are expected
+   correct. Score 0-100 = expected % correct on a reference test with every
+   level and type, so scores are comparable across levels.
+ - Combined with the C5 experience prior (Bayes) to give a level
+   distribution for native ranking.
+ - STATUS: needs >= 200 real answers; 13 exist (3 people), so no parameters
+   are written and the fixed 5-of-8 pass mark is used.
+ - Code: backend/ml/train_irt.py, app/services/irt.py.
+
+7.2 Why it was selected
+-----------------------
+ - A fixed pass mark treats an 8/8 and a 5/8 the same and cannot compare a
+   Beginner test with an Advanced one. IRT puts every answer on one ability
+   scale.
+ - Per-item IRT is impossible here (each item is seen once); the
+   explanatory form (level + type effects) is the standard answer to
+   generated items.
+
+7.3 Alternatives
+----------------
+ ALT-C4-1  Fixed pass mark (5 of 8) - the current fallback.
+ ALT-C4-2  Rasch / 1PL (equal discrimination) -> THEORETICAL; fewer
+           parameters, but question types clearly differ in how well they
+           separate people.
+ ALT-C4-3  Per-item 2PL/3PL -> not applicable (items are never re-used).
+
+7.4 Evaluation so far  [REPORT, simulation on the real design]
+--------------------------------------------------------------
+Parameter recovery with answers re-drawn from a fitted model on the real 13
+answers (20 repetitions):
+ - discrimination a_type: recovered well (RMSE 0.04-0.16);
+ - level difficulty b_level: unbiased in the mean but very noisy (RMSE 0.7
+   for Beginner up to 2.3 for Expert, which has no data);
+ - type offsets g_type: biased toward 0 (|bias| 0.26-0.37).
+ Conclusion: the model is identified but 13 answers are far too few; the
+ 200-answer threshold before activation is justified. No comparison with
+ the fixed pass mark is possible yet.
+
+
+==============================================================================
+ 8. M1 - SKILL GRAPH (GraphSAGE) - now used for the skill gap and roadmap
+==============================================================================
+
+8.1 Technique and role
+----------------------
+ - GraphSAGE [18] on the O*NET 31.0 [22] occupation-technology graph (2
+   layers, 128 -> 64, BPR loss), cosine mapped to P(related) by isotonic
+   calibration (threshold 0.8), plus 37 curated YAML edges.
+ - Final role: "transferable skill" chips on the skill-gap page and
+   prerequisite ordering in the roadmap (M5). It no longer changes ranking
+   scores: the recruiter model asks whether the actual required skill is
+   verified, and C1 counts skills directly.
+
+8.2 Comparative evaluation  [ARTIFACT - skillgraph_gnn_v7.json]
+---------------------------------------------------------------
+ Method              LinkPred  Recall  Recall  MRR     E2 AUC   E2 AUC   E3
+                     AUC       @10     @50             easy     hard     Rec@10
+ ------------------- --------  ------  ------  ------  -------  -------  ------
+ GraphSAGE [OURS]    0.9641    0.4679  0.7101  0.4994  0.8714   0.7145   0.3092
+ PPMI-SVD            0.9576    0.4791  0.7098  0.5725  0.8663   0.7309   0.2067
+ Popularity          0.8445    0.4221  0.5500  0.6262    -        -        -
+ BGE zero-shot text  0.6137    0.0420  0.0983  0.0726  0.6116   0.5824   0.5789
+
+ GraphSAGE has the best overall AUC and is inductive (new skills need no
+ full retrain); PPMI-SVD is a close, simpler rival (better MRR and hard
+ negatives). Calibrated relatedness: isotonic ECE 0.024 vs Platt 0.051.
+ Theoretical alternatives (not run): fairness-aware graph learning [15], LLM
+ over behaviour graphs [8].
+
+
+==============================================================================
+ 9. LEGACY MODELS M2-M4 (no longer rank the feed)
+==============================================================================
+These were the previous ranking stack. They are kept in the repository and
+their results are kept here, because they explain the final design choices.
+
+9.1 Why the stack was replaced
+------------------------------
+ - The DCN-v2 ranker (M2) was trained on CareerBuilder 2012 applications
+   [23]: US postings, no salary, no education bar, applications as a proxy
+   for relevance. The live product serves mostly 2020s Indian postings and
+   needs required levels, verified skills and preferences, which that data
+   cannot represent. Ten of its 31 features were constant in training.
+ - The feed mixed a learned score with hand-set component weights and a
+   bandit trained on synthetic clicks.
+ - The overhaul split the problem by what is known about each job type:
+   native jobs have required levels and recruiters -> recruiter model;
+   Adzuna jobs only have text -> fit model x seeker preference.
+
+9.2 M2 - DCN-v2 learning-to-rank  [EXPERIMENT, previous edition]
+----------------------------------------------------------------
+CareerBuilder test split, 827 evaluable users.
+
+ Method                          NDCG@5  NDCG@10  MRR@10  AUC
+ ------------------------------  ------  -------  ------  ------
+ LightGBM LambdaRank             0.764   0.802    0.755   0.826
+ Random Forest (pointwise)       0.745   0.783    0.728   0.817
+ MLP without cross layers        0.727   0.768    0.706   0.781
+ DCN-v2 (was served)             0.720   0.762    0.698   0.767
+ Logistic regression             0.719   0.761    0.698   0.779
+ Heuristic weighted sum          0.529   0.605    0.484   0.615
+
+ LightGBM - DCN-v2: +0.041 NDCG@10, 95% CI [+0.028, +0.053]. The cross
+ layers added nothing measurable. LESSON APPLIED: C1 uses LightGBM
+ LambdaRank (section 2).
+
+9.3 M3 - Isotonic calibration  [EXPERIMENT, previous edition]
+-------------------------------------------------------------
+DCN-v2 validation logits -> test (7,058 rows).
+
+ Method                          ECE     Brier   LogLoss  AUC     Range
+ ------------------------------  ------  ------  -------  ------  -----------
+ Histogram binning (10 bins)     0.0158  0.1276  0.4115   0.7568  0.046-0.525
+ Platt scaling                   0.0164  0.1244  0.4052   0.7672  0.000-0.993
+ Isotonic (was served)           0.0199  0.1252  0.4062   0.7652  0.073-0.635
+ Temperature scaling             0.0369  0.1261  0.4112   0.7672  0.000-0.999
+ No calibration                  0.0461  0.1267  0.4236   0.7672  0.000-1.000
+
+ Platt was slightly better and keeps a full 0-1 range and the AUC (no
+ ties); isotonic capped displayed probabilities at ~64%. LESSON APPLIED: C1
+ is Platt-calibrated, fitted on validation only.
+
+9.4 M4 - NeuralUCB bandit  [EXPERIMENT, previous edition, simulation only]
+--------------------------------------------------------------------------
+1,000 rounds, K = 8, 5 seeds, every policy learning from scratch.
+
+ Policy                               Cum. regret       Avg expected reward
+ -----------------------------------  ----------------  -------------------
+ Linear Thompson sampling              13.13 +- 3.50     0.5537
+ LinUCB                                14.28 +- 4.87     0.5525
+ Greedy linear                         16.14 +- 8.39     0.5507
+ Epsilon-greedy linear (0.1)           19.54 +- 1.21     0.5473
+ NeuralUCB, argmax selection           49.58 +- 13.83    0.5172
+ NeuralUCB as served (softmax T=0.5)  107.63 +- 5.41     0.4592
+ Uniform random                       129.63 +- 2.94     0.4372
+
+ The served NeuralUCB configuration was close to random in this simulator,
+ and real interaction data was too thin to train or evaluate it. Final
+ decision: M4 switched OFF (PERSONALIZATION_ENABLED=false); interactions
+ and feedback are still stored so a bandit (LinUCB or Thompson sampling
+ first) can be evaluated off-policy once enough real data exists.
+
+
+==============================================================================
+ 10. M5 - AGENTIC PLANNER-CRITIC LEARNING ROADMAP (unchanged, in use)
+==============================================================================
+
+10.1 Technique
+--------------
+ Agent 1 orders the missing skills by Kahn's topological sort over the
+ PREREQ edges (ties by M1 transfer similarity); Agent 2 estimates effort
+ deterministically (BASE_HOURS by category, ~25 h phases); Agent 3 is a
+ programmatic critic (no invented skills, no prerequisite violations, no
+ budget overruns) plus an optional LLM critic, with one revision pass.
+ Design follows Magentic-One [12] and Bhattacharya & Verbert [5]; the facts
+ of the plan come from code, the LLM only critiques and words them,
+ avoiding the hallucination risk of generative planners [1][2][9].
+
+10.2 Comparative evaluation  [EXPERIMENT, previous edition]
+-----------------------------------------------------------
+2,000 random plans of 3-8 missing skills from the seed skill graph.
+
+ Ordering                                  Plans with a   ...of constrained  Mean violations
+                                           violation      plans              per plan
+ ----------------------------------------  ------------   -----------------  ---------------
+ Kahn topo + M1 tie-break [OURS]             0.0%            0.0%              0.000
+ Importance-only priority list              22.7%           58.6%              0.271
+ Easiest-first by transfer similarity       23.9%           61.7%              0.295
+ Random order                               23.5%           60.8%              0.275
+
+ Not run: single-shot LLM roadmaps ([1], [2]) and multi-agent LLM
+ orchestration ([7], [12]) -> THEORETICAL (API cost; free-text roadmaps need
+ human raters). Structural correctness only; no user study yet.
+
+
+==============================================================================
+ 11. LITERATURE REFERENCES AND HOW THEY CONNECT
+==============================================================================
+(Numbering as in "Literature Review/3_Literature_Survey_Updated.docx")
+
+ Ref  Paper (authors, venue/year)                  Technique & finding                    Relevant to
+ ---  -------------------------------------------  -------------------------------------  -----------
+ [1]  Khizer et al. 2026, "SkillGap AI"            spaCy skill extraction + embeddings +   M0, C1 skills,
+                                                   LLM roadmap; no live job data           M5 (alt)
+ [2]  Narwade et al. 2026, "CareerPilot"           LightGBM + Random Forest career         C1 (LightGBM),
+                                                   prediction, Gemini roadmaps             M2, M5 (alt)
+ [3]  Khatri et al. 2026                           ML + text mining for recommendation     M0 (lexical alt)
+ [4]  Rose et al. 2026                             ML + NLP skill-gap analysis; scores     C1 calibration
+                                                   not calibrated                          motivation
+ [5]  Bhattacharya & Verbert 2025                  Multi-agent LLM recommender; higher     M5 design
+                                                   trust and fairness
+ [6]  Keerthi & Kajal 2025                         ML classifiers on academic inputs       C1 (logistic alt)
+ [7]  Younes et al. 2025, MLAR                     Layered LLM applicant tracking          M5 (alt),
+                                                                                           employer side
+ [8]  Wu et al. 2023, GLRec (arXiv:2307.05722)     LoRA-tuned LLM over behaviour graphs    C1/M1 (LLM alts)
+ [9]  Du et al. AAAI 2024                          LLM + GAN job recommendation;           risk of generative
+                                                   hallucination risk                      alternatives
+ [10] Skondras et al. 2024                         NER + DistilBERT contextual matching    M0 motivation
+ [11] Walid et al. 2025, MSLEF                     Segment-level LLM ensemble resume       resume parsing
+                                                   parsing                                 (graduation year,
+                                                                                           education)
+ [12] Fourney et al. 2024, Magentic-One            Generalist multi-agent orchestrator     M5
+ [13] Vats et al. 2024 (arXiv:2402.18590)          Survey of LLM-based recommenders        LLM alternatives
+ [14] Kochling & Wehner 2020, Business Research    Discrimination risks in algorithmic HR  recruiter model
+                                                                                           (C3), fairness
+ [15] Wu et al. WWW 2021                           Fair graph representation learning      M1 (alt)
+ [16] Reimers & Gurevych, EMNLP 2019               Sentence-BERT bi-encoders               M0
+ [17] Xiao et al., C-Pack (arXiv:2309.07597)       BGE embedding models                    M0, C2 (base model)
+ [18] Hamilton et al., NeurIPS 2017                GraphSAGE                               M1
+ [19] Wang et al., WWW 2021                        DCN-v2                                  M2 (legacy)
+ [20] Zadrozny & Elkan, KDD 2002                   Isotonic calibration                    M3 (legacy), M1
+ [21] Zhou, Li & Gu, ICML 2020                     NeuralUCB                               M4 (legacy)
+ [22] O*NET 31.0                                   Occupation-technology data              M1 data
+ [23] Kaggle CareerBuilder 2012                    Job-application logs                    M2/M3 data
+ [24] Hugging Face Resume-JD Fit                   Labelled resume-job fit pairs           M0 and C1 data
+
+Methods in the final project that are NOT from the review (standard
+methods, chosen because the review has no equivalent):
+ - LambdaRank / gradient-boosted ranking with monotone constraints, XGBoost,
+   EBM and NAM-style additive models (C1); Platt scaling (C1).
+ - Text classification with fine-tuned transformers and TF-IDF (C2), on the
+   LinkedIn job postings dataset (OpenML 45952).
+ - Choice-based conjoint analysis with conditional, mixed and latent-class
+   logit (C3).
+ - Explanatory item response theory (C4).
+ - Ordinal (cumulative) logit regression with monotone splines (C5).
+ - Baselines from the previous edition: TF-IDF/BM25, PPMI-SVD, popularity,
+   temperature scaling, histogram binning, LinUCB, Thompson sampling.
+
+
+==============================================================================
+ 12. FAIRNESS AND RESPONSIBLE USE
+==============================================================================
+ - The recruiter-facing score (C3) only uses skill evidence and career
+   stage; no name, gender, age, college or location enters it. Only
+   applicants to a posting are scored, and nothing is auto-rejected: the
+   score assists, the recruiter decides ([14]).
+ - Career stage is a proxy that correlates with age; its weight is learned
+   from recruiters' stated preferences and is shown in the breakdown. A
+   fairness audit on real data is still future work.
+ - The candidate sees exactly the same number the recruiter sees.
+
+
+==============================================================================
+ 13. EXPERIMENT PROTOCOL AND REPRODUCIBILITY
+==============================================================================
+ Final models (C1-C5) [REPORT]:
+ - Scripts in backend/ml/ write their reports to backend/ml/reports/
+   (git-ignored) and refuse to overwrite existing artifacts.
+     python -m ml.train_experience_prior
+     python -m ml.conjoint_design / ml.conjoint_synthetic / ml.conjoint_fit
+     python -m ml.train_job_level            (GPU, ~2.5 h on an RTX 4050)
+     python -m ml.ce_crossfit                (GPU)
+     python -m ml.train_criteria_ranker features | train 40 | select
+     python -m ml.train_irt --db-url <db>    (writes nothing below 200 answers)
+ - Splits are grouped (by job for C1, by company for C2/C5, by respondent
+   holdout tasks for C3) so no group appears on both sides.
+ - Model selection on validation only; each test set used once; paired
+   bootstrap over jobs for C1.
+ - Artifacts are checked by backend/ml/artifacts/CHECKSUMS_ranking_overhaul.sha256;
+   large weights (model.safetensors) are git-ignored.
+ - backend/tests/test_ranking_models.py (33 test functions) checks the
+   model contracts: the served fit model is the validation winner and
+   multipliers of 1.0 reproduce it, text fit is monotone, the reference bar
+   and the identical candidate/employer score, IRT pass rules, Adzuna
+   country routing and retries, and the TF-IDF fallback of C2.
+ Legacy models (M0-M5) [EXPERIMENT]: run for the previous edition outside the
+ repository with the project's own loaders and metric functions, fixed seeds
+ (42; bootstrap 7; bandit 42-46), Hugging Face offline mode and no database.
+
+
+==============================================================================
+ 14. FINAL ANALYSIS
+==============================================================================
+
+14.1 Why the final choices are reasonable
+-----------------------------------------
+ C1  LightGBM LambdaRank had the best validation NDCG@10 (0.829) and the best
+     test NDCG@10 (0.776), significantly above the interpretable EG-NAM
+     (+0.041, p = 0.018), with monotone constraints and exact TreeSHAP
+     explanations. It confirms the earlier M2 finding that boosted trees
+     suit this kind of tabular feature set.
+ C2  The BGE + TF-IDF ensemble more than doubles the old rules' macro-F1
+     (0.709 vs 0.327), loses under 0.01 on snippets, and has the best
+     probabilities (log loss 0.639).
+ C3  Conjoint analysis replaces hand-set weights with estimated
+     part-worths; the selection procedure picks the richer model only when
+     the holdout data supports it (MXL for 151 seekers, MNL for 51
+     recruiters).
+ C4  IRT is built and validated by simulation, but correctly held back
+     until 200 real answers exist.
+ C5  The monotone-spline ordinal logit is the best model that obeys the
+     "more experience never lowers the level" rule, and it gives
+     probabilities instead of hard bands.
+ M0  BGE (retrieval) and the fine-tuned cross-encoder (text fit, C1's most
+     important input) each do the job they are best at.
+ M5  Deterministic planning with a critic: 0% prerequisite violations vs
+     ~60% for graph-free orderings.
+
+14.2 Trade-offs and honest findings
+-----------------------------------
+ - The recruiter and seeker models are fitted on SYNTHETIC responses. Their
+   numbers show the pipeline works; real preferences may differ.
+ - The synthetic recruiter model penalises missing nice-to-haves and
+   freshers on mid-level roles heavily; the per-job reference bar keeps the
+   platform section usable.
+ - C1 is trained on a small dataset (238 training jobs); EBM, last on
+   validation, scored second on test, so close models are not reliably
+   separated yet.
+ - Text fit generalises only moderately (cross-encoder test AUC 0.63), and
+   "Good fit" precision at the cut-off is 0.33.
+ - IRT is inactive; the fixed pass mark is a coarse measure.
+ - The legacy bandit performed close to random in simulation and is off.
+
+14.3 Future work
+----------------
+ 1. Run the real conjoint survey (questionnaire.md) and refit C3; compare
+    real and synthetic part-worths.
+ 2. Collect >= 200 skill-test answers and activate C4; compare IRT levels
+    with the 5-of-8 rule.
+ 3. Build a labelled set from live Adzuna postings to check that C1 transfers
+    from Resume-JD Fit; re-check EBM against LightGBM on more jobs.
+ 4. Log P(shortlist) against recruiters' real shortlist decisions and
+    re-estimate the recruiter model from them.
+ 5. With enough interaction logs, evaluate LinUCB / Thompson sampling
+    off-policy before switching any exploration back on.
+ 6. Fairness audit ([14], [15]) of shortlist scores across career stages
+    and, where lawful and consented, demographic groups.
+ 7. User study of roadmap usefulness and effort estimates (M5).
+
+==============================================================================
+ END OF DOCUMENT
+==============================================================================

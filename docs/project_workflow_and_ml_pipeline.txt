@@ -1,0 +1,1150 @@
+===============================================================================
+ JobRec - PROJECT WORKFLOW AND ML PIPELINE (FINAL PROJECT STATE)
+ Technical walkthrough built from the source code
+===============================================================================
+
+Scope      : Whole repository (backend/, frontend/, backend/ml/, docker files).
+Basis      : The source code, the committed model artifacts, the model
+             reports in backend/ml/reports/ and the dataset manifests. The
+             README and docs/ were read only to compare their claims with the
+             code (see Section 9).
+Snapshot   : Branch "verfiy-skill-V2", commit 4521955 (10 Dec 2026),
+             database migration 0021_ranking_overhaul.
+             Earlier edition of this file: branch "verify-skill", commit
+             2273625. Section 10 lists what changed since then.
+Path roots : Paths are relative to the repository root unless noted.
+
+How to read the status tags used throughout
+-------------------------------------------
+  [IMPLEMENTED]   Runs in the request path of the app today (code verified).
+  [CONFIGURED]    Behaviour depends on a setting / env var; default shown.
+  [OFFLINE]       Training / evaluation scripts only; not run by the web app.
+  [LEGACY]        Still in the repository, but no longer used by the
+                  recommendation feed (kept for other pages or history).
+  [INACTIVE]      Implemented, but switched off or waiting for data.
+  [UNVERIFIED]    Could not be confirmed from the repository contents.
+
+Naming note: model labels
+-------------------------
+The project has two generations of models.
+
+  Generation 1 - "M0-M5" (README + backend/ml/evaluate_all.py):
+    M0 = Retrieval: BGE bi-encoder embeddings + fine-tuned cross-encoder
+    M1 = Skill graph: GraphSAGE skill embeddings (O*NET) + curated edges
+    M2 = Ranking: DCN-v2 neural ranker over 31 features
+    M3 = Calibration: isotonic calibrator -> probability + match tiers
+    M4 = Contextual bandit (NeuralUCB) + learned per-user weights
+    M5 = Agentic Planner-Critic career roadmap
+
+  Generation 2 - the ranking overhaul, "components 1-5" in the code
+  docstrings (backend/app/services/ranking/*, ml/train_*.py):
+    C1 = Criteria fit ranker for Adzuna jobs (LightGBM LambdaRank)
+    C2 = Job-level classifier (posting text -> seniority, BGE + TF-IDF)
+    C3 = Conjoint preference models (recruiter: P(shortlist);
+         seeker: P(apply))
+    C4 = IRT scoring of skill-test answers
+    C5 = Experience prior (months of experience -> skill level) and the
+         skill-evidence fusion built on it
+
+What the final app uses:
+    M0 bi-encoder   -> still used: retrieval of native jobs (KNN leg)
+    M0 cross-encoder-> still used: the "resume text fit" input of C1
+    M1 skill graph  -> still used: skill-gap page and roadmap (not ranking)
+    M2, M3          -> LEGACY: no longer rank the feed
+    M4              -> INACTIVE: PERSONALIZATION_ENABLED=false
+    M5 roadmap      -> still used (unchanged)
+    C1-C5           -> the new ranking (C4 waits for data)
+
+
+===============================================================================
+ 1. PROJECT ARCHITECTURE
+===============================================================================
+
+1.1 Components
+--------------
+  +--------------------+      HTTPS/JSON       +-------------------------+
+  |  Frontend          |  -------------------> |  Backend API            |
+  |  Next.js 16 (App   |  Bearer JWT           |  FastAPI (Python)       |
+  |  Router), React 19,|  /api/v1/...          |  SQLAlchemy 2, Alembic  |
+  |  Tailwind 4,       | <-------------------  |  Pydantic v2            |
+  |  TanStack Query    |                       |  ML services (PyTorch,  |
+  +--------------------+                       |  transformers, LightGBM,|
+                                               |  scikit-learn, numpy)   |
+                                               +-----------+-------------+
+                                                           |
+                       +-------------------+---------------+---------------+
+                       |                   |                               |
+              +--------v--------+  +-------v---------+          +----------v---------+
+              | PostgreSQL +    |  | Adzuna Jobs API |          | LLM provider        |
+              | pgvector        |  | (live search,   |          | (OpenAI or Gemini;  |
+              | (users, jobs,   |  |  one index per  |          |  resume parsing,    |
+              |  profiles, 768-d|  |  country, query |          |  NL search, copilot,|
+              |  vectors, tests,|  |  time only)     |          |  skill-test         |
+              |  logs)          |  +-----------------+          |  questions)         |
+              +-----------------+                               +---------------------+
+              Model artifacts on disk: backend/ml/artifacts/
+              (criteria ranker, job-level classifier, conjoint, experience
+               prior, cross-encoder, skill graph; legacy DCN/calibrator)
+
+1.2 Frontend (frontend/)
+------------------------
+  - Pages (frontend/src/app/): landing page, login, register, dashboard,
+    jobs (search-first Find Jobs), jobs/[id], jobs/new, recommendations,
+    gap/[jobId], roadmap, careers, resume-optimize, profile, saved, copilot,
+    hiring/* (employer portal: company, postings, applicants, talent,
+    insights, performance, what-if, edit), admin.
+    frontend/src/app/onboarding/page.tsx only redirects to /dashboard.
+    The seeker What-If simulator page was removed.
+  - Look: "paper & ink" theme (globals.css, Instrument Serif headings),
+    shared components brand-mark, site-footer, auth-shell, landing/match-feed,
+    landing/reveal; light bottom-right toaster (sonner).
+  - Navbar for seekers: Find jobs, Matches, Copilot, Careers, Saved, Profile.
+    Employers go to /hiring, admins to /admin.
+  - Ranking UI: components/match-breakdown.tsx ("Why this match"),
+    skill-experience-table.tsx (years + months per skill, verified level),
+    eligibility-preferences-section.tsx (graduation year, education, career
+    goals), required-level-select.tsx (employer posting form),
+    admin-ranking-config.tsx (admin panel for Adzuna ranking),
+    applicant-resume-button.tsx (recruiter opens an applicant's resume).
+  - API client: frontend/src/lib/api.ts; types: frontend/src/lib/types.ts.
+  - Live Adzuna jobs that the user saves are stored in the browser
+    (frontend/src/lib/saved-external.ts), because they are not DB rows.
+
+1.3 Backend (backend/app/)
+--------------------------
+  - Entry: backend/app/main.py mounts api_router at /api/v1 and, when
+    RANKING_WARMUP=true, loads the ranking models in a background thread at
+    start-up (app/services/ranking/warmup.py).
+  - Routers: backend/app/api/*.py (auth, profiles, jobs, recommendations, gap,
+    roadmap, interactions, feedback, preferences, onboarding, employer,
+    applications, admin, admin_moderation, copilot, assessments, careers,
+    resume_optimize, project_mapping, job_reports, monitoring, health,
+    search, skills, llm_curation). simulate.py was removed.
+  - New ranking package backend/app/services/ranking/:
+      feed.py      the AI Recommendations feed (native + Adzuna)
+      native.py    P(shortlist) for native jobs (recruiter conjoint)
+      external.py  P(fit) x P(apply) for Adzuna jobs
+      conjoint.py  conjoint utilities and probabilities
+      config.py    admin multipliers for the Adzuna ranking
+      nam.py       EG-NAM network (fallback fit model)
+      warmup.py    background model loading
+  - New shared services: criteria_features.py (C1 features, same code in
+    training and serving), skill_evidence.py (C5 evidence per skill),
+    experience_prior.py (C5), job_level.py (C2), irt.py (C4),
+    ingest/adzuna_geo.py (location -> Adzuna country).
+  - Older services still used: recommender.py (candidate retrieval and
+    profile completeness only), embeddings.py, cross_encoder.py,
+    skill_graph.py, gap_engine.py, skill_gap_view.py, roadmap.py,
+    resume_parser.py, skill_normalizer.py, assessment.py, live_jobs.py,
+    llm/*, agent/* (copilot).
+  - Settings: backend/app/core/config.py (pydantic-settings, reads .env).
+
+1.4 Database (PostgreSQL + pgvector)
+------------------------------------
+  - Migrations: backend/alembic/versions/ (applied on container start);
+    head = 0021_ranking_overhaul.
+  - 768-d vector columns (pgvector): jobs.embedding, profiles.embedding,
+    skills.embedding, copilot_memories.embedding; HNSW cosine indexes on
+    jobs, profiles and skills.
+  - Full-text search: jobs.search_vector maintained by a trigger with weights
+    title=A, requirements=B, description=C (migration 0003).
+  - Main tables: users, profiles, profile_skills, skills, skill_aliases,
+    skill_edges, jobs, job_skills, job_families, companies, applications,
+    application_status_history, resumes, education, experience, projects,
+    certifications, interactions, feedback, skill_affinities, recommendations,
+    recommendation_events, system_config, skill_gaps, career_paths,
+    career_path_steps, learning_resources, simulations, skill_assessments,
+    skill_assessment_items, copilot_conversations, copilot_messages,
+    copilot_memories, moderation_flags, model_registry, llm_usage,
+    system_heartbeat (37 tables).
+  - Migration 0021 (additive only, nothing dropped):
+      profiles          graduation_year (+ _source), education_level
+                        (+ _source), preferred_employment_types,
+                        preferred_work_modes (backfilled from
+                        preferred_work_mode)
+      profile_skills    experience_months (backfilled from years x 12),
+                        verified_score, verified_assessment_id,
+                        failed_attempts_at_level
+      skill_assessments proficiency_score, correct_count, question_count,
+                        pass_mark, passed, theta, p_at_or_above,
+                        scoring_method
+      job_skills        required_proficiency
+    It was rehearsed on a restored copy of the live database (upgrade,
+    downgrade, upgrade, with per-table checksums) before the live database
+    was backed up and migrated (docs/RANKING_OVERHAUL.md section 6).
+
+1.5 External APIs
+-----------------
+  - Adzuna (live job source): https://api.adzuna.com/v1/api/jobs/
+    {country}/search/{page} (backend/app/services/ingest/fetch.py). The
+    country is chosen from the location (ingest/adzuna_geo.py).
+  - Arbeitnow / Remotive / Jobicy adapters exist in fetch.py for the offline
+    ingestion pipeline only.
+  - LLM provider: OpenAI or Gemini (backend/app/services/llm/provider.py),
+    configured by LLM_PROVIDER / LLM_MODEL / OPENAI_API_KEY / GEMINI_API_KEY.
+    The LLM never produces a ranking score.
+  - Hugging Face models: BAAI/bge-base-en-v1.5 (retrieval embeddings, and the
+    base of the job-level classifier) and cross-encoder/ms-marco-MiniLM-L-6-v2
+    (base of the fine-tuned cross-encoder).
+
+1.6 How the parts interact (one recommendation request)
+--------------------------------------------------------
+  Browser -> GET /api/v1/recommendations
+    -> DB: load profile, skills, latest skill tests
+    NATIVE side
+    -> DB: 3 retrieval legs (pgvector KNN, Postgres FTS, skill overlap) -> RRF
+    -> C2: implied required level for skills with no level set
+    -> C5 (+C4 when active): evidence category per job skill
+    -> C3 recruiter model: P(shortlist) and the job's strong-match bar
+    ADZUNA side
+    -> Adzuna: profile query, one search per preferred-location country
+       (max 3, in parallel) -> in-memory postings
+    -> M0 cross-encoder (text fit) + C2 (seniority) + profile facts
+       -> 18 criteria features -> C1 LightGBM -> P(fit)
+    -> C3 seeker model: P(apply)
+    -> keep strong matches only; native first, then Adzuna, each by score
+  <- JSON feed with match_score, matched/missing skills, "Why this match"
+     breakdown (ranking dict), native_count, external_count, live_status
+
+
+===============================================================================
+ 2. ML PIPELINE - MODEL BY MODEL
+===============================================================================
+
+Overview of the data flow inside one feed request
+(backend/app/services/ranking/feed.py: build)
+
+  NATIVE JOB
+    profile text --M0 bi-encoder--> 768-d vector --KNN--+
+    profile text --FTS------------------------------------+--> RRF candidates
+    profile skills --skill overlap------------------------+
+         |
+         v   for each candidate job:
+    job skill rows (required? required_proficiency)
+         |  blank level --C2 job-level classifier--> implied level
+         v
+    candidate skill row (experience_months, verified level/score, test)
+         --C5 experience prior (x C4 IRT likelihood when active)-->
+           P(category) over verified_above/at/below, exp_at/below,
+           not_set, missing
+         v
+    C3 recruiter conjoint (main skill, nice-to-have skill, test result,
+       career stage x role type) --> P(shortlist)
+    same model on the job's reference candidate --> bar
+    strong if P(shortlist) >= bar
+
+  ADZUNA JOB
+    profile query --Adzuna (country routed)--> postings (in memory)
+    (resume text, job text) --M0 cross-encoder--> text_fit
+    (title, description)    --C2--> P(6 seniority levels)
+    profile facts + posting text --criteria_features--> 18 features
+         --C1 LightGBM LambdaRank--> score --Platt--> P(fit)
+    profile goals + posting location/salary/mode/type
+         --C3 seeker conjoint--> P(apply)
+    strong if P(fit) >= 0.499 and P(apply) >= 0.5
+    match % = 100 x P(fit) x P(apply)
+
+  M5 (roadmap) and the M1 skill graph run on separate endpoints for one
+  selected job.
+
+--------------------------------------------------
+ M0 - TEXT MODELS: BI-ENCODER + CROSS-ENCODER                     [IMPLEMENTED]
+-------------------------------------------------------------------------------
+M0a: Bi-encoder (backend/app/services/embeddings.py)
+  Model    : BAAI/bge-base-en-v1.5 (sentence-transformers), 768-d,
+             L2-normalised, off the shelf (EMBEDDING_FINETUNED_PATH = "").
+  Inputs   : Profile text = headline, bio, "Skills: ...", target role, goals.
+             Job text = title x3, requirements x2, description, each REQUIRED
+             skill name x3.
+  Process  : encode -> normalise -> store on the row with a SHA-256 content
+             hash; recomputed only when the text or model changes.
+  Used by  : the pgvector KNN retrieval leg for native jobs (decides which
+             jobs are scored, not their score), NL search, copilot memory,
+             the old skill-gap fallback score.
+
+M0b: Cross-encoder (backend/app/services/cross_encoder.py)
+  Model    : cross-encoder/ms-marco-MiniLM-L-6-v2 fine-tuned on Resume-JD Fit
+             (backend/ml/train_cross_encoder_real.py); weights in
+             backend/ml/artifacts/cross_encoder_finetuned/ (git-ignored).
+  Inputs   : (profile/resume text, job text) pairs.
+  Output   : P(match) in 0..1 = the "text_fit" feature of C1.
+  Training detail for C1: the training rows' text_fit values come from 5
+             cross-fitted copies (backend/ml/ce_crossfit.py, job-grouped
+             folds), so each training row is scored by a cross-encoder that
+             never saw it. AUC of text_fit: train 0.69 / val 0.74 / test 0.63.
+             This stops C1 from learning to over-trust text fit.
+  Offline results (official test split, 1,759 pairs, test jobs unseen):
+                                AUC fit-vs-nofit  Spearman  NDCG@10/job
+    BGE cosine (zero-shot)            0.6192          0.1484     0.7366
+    Base MS-MARCO CE (zero-shot)      0.5563          0.0954     0.6785
+    Fine-tuned CE (served)            0.6309          0.2186     0.6939
+
+
+-------------------------------------------------------------------------------
+ C1 - CRITERIA FIT RANKER FOR ADZUNA JOBS (LightGBM LambdaRank)    [IMPLEMENTED]
+-------------------------------------------------------------------------------
+Purpose : How well does this candidate fit this posting? Gives P(fit).
+Code    : backend/app/services/criteria_features.py (features),
+          backend/app/services/ranking/external.py (_LgbmFitModel,
+          rank_external); training backend/ml/train_criteria_ranker.py.
+Artifact: backend/ml/artifacts/criteria_ranker_v2.json +
+          criteria_ranker_v2_lgbm.txt (served). criteria_ranker_v1.json/.pt
+          (EG-NAM) is used only if v2 is missing.
+
+Inputs (18 features, the same function builds them in training and serving):
+  Skills          skill_coverage (share of the job's skills the candidate
+                  has; required counts 1, nice-to-have 0.5), has_job_skills,
+                  job_skill_count_log
+  Text fit        text_fit (M0b cross-encoder probability)
+  Education       candidate_degree, required_degree, degree_gap,
+                  degree_equivalent_ok ("or equivalent experience")
+  Experience      candidate_years, candidate_years_known, required_years_,
+                  required_years_known, years_gap
+  Graduation      years_since_graduation, graduation_known
+  Career stage    job_asks_freshers, job_level_expected and
+                  job_level_junior_prob (both from C2)
+
+Model   : LightGBM LambdaRank (NDCG objective, grouped by job) with
+          MONOTONE constraints: more skill coverage or higher text fit can
+          never lower the score. Tuned: learning rate 0.129, 9 leaves,
+          min_child_samples 21, 302 rounds.
+Calibration: P(fit) = sigmoid(0.665 * score - 0.367) (Platt, fitted on
+          validation). Test ECE 0.07 (soft labels).
+Strong cut-off: P(fit) >= 0.499, chosen on validation to maximise F0.5 for
+          "Good fit" (precision weighted above recall). On test it flags 32%
+          of pairs; 65% of flagged pairs are fits (base rate 51%); "Good fit"
+          precision 0.33 (base 0.26), recall 0.40.
+Explanations: TreeSHAP contributions per feature, summed per criterion.
+          Share of the explanation: resume text fit 35%, experience 24%,
+          skills 15%, career stage 10%, education 8%, graduation year 8%.
+Admin   : a 0-3 multiplier per criterion scales that criterion's SHAP
+          contribution on the logit (1.0 everywhere = the model exactly);
+          stored in system_config "external_ranking_config"
+          (ranking/config.py).
+Results : see Section 3.1 and ml_techniques_comparison.txt (test NDCG@10
+          0.776, AUC any-fit 0.673).
+
+
+-------------------------------------------------------------------------------
+ C2 - JOB-LEVEL CLASSIFIER (posting text -> seniority)            [IMPLEMENTED]
+-------------------------------------------------------------------------------
+Purpose : Seniority of a posting: Internship, Entry level, Associate,
+          Mid-Senior level, Director, Executive.
+Code    : backend/app/services/job_level.py; training
+          backend/ml/train_job_level.py.
+Artifacts: job_level_classifier_v1/ (BGE-base fine-tuned for
+          classification; model.safetensors 419 MB, git-ignored, checksum in
+          CHECKSUMS_ranking_overhaul.sha256), job_level_tfidf_v1.joblib
+          (TF-IDF + logistic regression), job_level_classifier_v1.json.
+Model   : weighted average of probabilities, 0.55 BGE + 0.45 TF-IDF (weight
+          tuned on validation). 30% of BGE training texts were cut to
+          snippet length, because Adzuna returns only a snippet.
+          Without the BGE weights the app falls back to TF-IDF, then rules.
+Output  : P(6 levels); cached per text (20,000 entries).
+Used by : (1) native ranking: implied required level when the recruiter left
+          a skill's level blank. Internship/Entry -> Beginner, Associate ->
+          Intermediate, Mid-Senior -> Advanced, Director/Executive -> Expert;
+          the median of the mapped distribution is taken.
+          (2) C1 features job_level_expected and job_level_junior_prob.
+Result  : test macro-F1 0.709 full text / 0.701 first 500 characters
+          (rules 0.327 / 0.305).
+
+
+-------------------------------------------------------------------------------
+ C5 - EXPERIENCE PRIOR + SKILL EVIDENCE                           [IMPLEMENTED]
+-------------------------------------------------------------------------------
+Purpose : Given N months with a skill, how likely is each level? And, for
+          one job skill, which evidence category does the candidate fall in?
+Code    : backend/app/services/experience_prior.py,
+          backend/app/services/skill_evidence.py; training
+          backend/ml/train_experience_prior.py.
+Artifact: backend/ml/artifacts/experience_prior_v1.json.
+Model   : cumulative (ordinal) logit on a MONOTONE spline of log-years
+          (rule fixed before fitting: more experience never lowers
+          P(level >= L)). Years capped at the 99th percentile (21 years).
+Output  : P(beginner, intermediate, advanced, expert | months), e.g.
+            0 years  0.667 / 0.111 / 0.210 / 0.012
+            2 years  0.410 / 0.139 / 0.418 / 0.033
+            5 years  0.179 / 0.097 / 0.625 / 0.099
+          Display bands (median level): 0-14 months Beginner, 15-29
+          Intermediate, 30+ Advanced. Blank = "Experience not set".
+Evidence: for each job skill, skill_evidence.evidence() returns the level
+          distribution (experience prior, multiplied by the IRT likelihood
+          of the test answers when C4 is active) and P(level >= required).
+          native.py turns this into probabilities over the recruiter
+          categories:
+            verified_above / verified_at / verified_below  (test passed)
+            exp_at / exp_below                             (experience only)
+            not_set                                        (no months, no test)
+            missing                                        (not on profile)
+          A borderline candidate is partly "exp_at" and partly "exp_below".
+Used by : profile page level, native ranking, C4 prior.
+
+
+-------------------------------------------------------------------------------
+ C4 - IRT SCORING OF SKILL TESTS                       [IMPLEMENTED] [INACTIVE]
+-------------------------------------------------------------------------------
+Purpose : Turn test answers into one ability scale across levels, a verified
+          level and a 0-100 proficiency score.
+Code    : backend/app/services/irt.py; training backend/ml/train_irt.py.
+Model   : explanatory 2-parameter IRT with known guessing (4 options):
+            P(correct) = 0.25 + 0.75 * sigmoid(a_type * (theta - b_level - g_type))
+          Difficulty is explained by the question's level and type (the LLM
+          writes new questions each time, so there are no per-item
+          parameters).
+          "Verified at level L" = ability where 5 of 8 questions at L are
+          expected correct. Score = expected % correct on a reference test
+          with every level and type.
+Status  : needs >= 200 real answers; there are 13 (3 people), so
+          irt_params_v1.json is NOT written and the fixed 5-of-8 pass mark
+          decides (assessment.py). Run `python -m ml.train_irt --db-url ...`
+          later; it refuses to write below 200 answers.
+
+
+-------------------------------------------------------------------------------
+ C3 - CONJOINT PREFERENCE MODELS                                  [IMPLEMENTED]
+-------------------------------------------------------------------------------
+Purpose : Recruiter model: P(a recruiter shortlists this candidate) for a
+          native job. Seeker model: P(this seeker would apply) for an Adzuna
+          job.
+Code    : backend/app/services/ranking/conjoint.py (scoring),
+          backend/ml/conjoint_design.py (questionnaire design),
+          conjoint_synthetic.py (synthetic responses), conjoint_fit.py
+          (fitting). Data: backend/ml/data/conjoint/.
+Artifact: backend/ml/artifacts/conjoint_preferences_v1.json.
+DATA    : both models are fitted on SYNTHETIC responses (provenance
+          "SYNTHETIC"), generated with noise, inconsistent and lazy
+          respondents and duplicates. The app labels the scores as
+          synthetic. When the real survey (questionnaire.md) is run, its CSV
+          replaces responses_SYNTHETIC.csv and `python -m ml.conjoint_fit`
+          refits both models; no code changes.
+
+Seeker model (part A)
+  Attributes : location (preferred city / same state / other state; remote
+               counts as preferred), work mode (on-site / hybrid / remote),
+               employment type (full-time / internship / contract, with an
+               interaction by career stage), log(salary / expected salary),
+               plus a "neither" option.
+  Chosen     : mixed logit (random coefficients, Halton draws; 256 draws at
+               serving). Holdout hit rate 0.56 (chance 0.33).
+  Importance : salary 42%, location 23%, job type 21%, work mode 14%.
+  Example coefficients (MNL, for reading): salary_log +2.59, remote +0.49,
+               other state -0.78, contract -0.77, "neither" -0.85.
+
+Recruiter model (part B)
+  Attributes : main skill evidence (7 categories above), nice-to-have skill
+               (verified at/above / listed not verified / missing), test
+               result (High = 7-8 of 8, Moderate = 5-6 of 8), career stage x
+               role type (internship / entry / mid), with a role-specific
+               "neither" option.
+  Chosen     : conditional logit (MNL). Holdout hit rate 0.61.
+  Importance : main skill 63%, nice-to-have 17%, test result 10%, stage 10%.
+  Part-worths (relative to "verified above the required level"):
+               verified_at -0.00, verified_below -1.19, exp_at -1.28,
+               exp_below -2.51, not_set -2.82, missing -3.81;
+               nice-to-have unverified -0.30, missing -1.01;
+               test Moderate -0.62.
+               Mid-level role: 3-5 years +3.40, 1-2 years +2.11,
+               fresher +0.76; internship: fresher -1.17.
+
+How native scoring uses it (ranking/native.py: suitability)
+  1. Required skills -> main-skill attribute: the category probabilities
+     averaged over the job's required skills.
+  2. Nice-to-have skills -> secondary-skill attribute.
+  3. Test-result attribute from P(High) of verified skills.
+  4. Career stage from graduation year and professional years
+     (final_year_student / fresher / exp_1_2 / exp_3_5), against the role
+     type of the job.
+  5. P(shortlist) = P(choose the candidate rather than "neither").
+  6. Reference candidate: every required skill verified at exactly the
+     required level, Moderate test result, no nice-to-have skills, the
+     user's own career stage. Strong when P(shortlist) >= the reference's.
+     A job with no skills listed is never strong.
+  The feed, the skill-gap page, the employer's applicant list and the
+  employer What-If all call this one function, so candidate and recruiter
+  see the same number.
+  Example (real full-stack job, 4 required skills): nothing verified 13%
+  (bar 41%, not shown); 3 of 4 verified 34% (not shown); all 4 verified at
+  the required level 41% (shown); all 4 verified with 8 of 8 on the tests
+  56% (shown, ranked higher).
+
+
+-------------------------------------------------------------------------------
+ M1 - SKILL GRAPH (GraphSAGE + curated edges)          [IMPLEMENTED, not ranking]
+-------------------------------------------------------------------------------
+Code    : backend/app/services/skill_graph.py; artifact skill2vec_v7.joblib
+          (GraphSAGE on O*NET, 2,654 vectors, 64-d, isotonic map from cosine
+          to P(related), min_prob 0.8) + backend/ml/data/skill_prereqs.yaml
+          (37 curated edges) + DB skill_edges.
+Now used by: the skill-gap page (transferable skills, threshold 0.65) and the
+          roadmap (prerequisite order, transfer tie-break). It no longer
+          affects feed ranking.
+Offline : link-prediction AUC 0.9641 on held-out O*NET links (PPMI-SVD
+          0.9576, popularity 0.8445).
+
+
+-------------------------------------------------------------------------------
+ M2 / M3 - DCN-v2 RANKER + ISOTONIC CALIBRATOR                         [LEGACY]
+-------------------------------------------------------------------------------
+  dcn_ranker_v2.pt and calibrator_v5.joblib are still in the repository and
+  rerank.py / calibration.py still exist, but the feed no longer calls them.
+  The DCN-v2 is never loaded: rerank() is reached only from
+  ContentRecommender.recommend_jobs and simulator.py's scoring functions,
+  and nothing calls either any more (the roadmap imports only
+  _fresh_shadow from simulator.py). The calibrator is still used, but only
+  for the readiness label: explanation.readiness_from_score() maps the
+  8-component score through it on the skill-gap page and for the roadmap's
+  before/after readiness. The old results (DCN-v2 test NDCG@10 0.762; isotonic ECE
+  0.046 -> 0.019) are kept in ml_techniques_comparison.txt.
+
+
+-------------------------------------------------------------------------------
+ M4 - BANDIT + LEARNED PERSONALISATION WEIGHTS              [INACTIVE] [CONFIGURED]
+-------------------------------------------------------------------------------
+  PERSONALIZATION_ENABLED=false (code default) switches off the NeuralUCB
+  exploration slot, the per-user component weights (m4:<user_id>), skill
+  affinities and online bandit updates. It overrides the BANDIT_* flags.
+  POST /interactions and POST /feedback still store the events, so the data
+  is there if M4 is switched on later. The feed has no exploration slot.
+
+
+-------------------------------------------------------------------------------
+ M5 - AGENTIC PLANNER-CRITIC CAREER ROADMAP                       [IMPLEMENTED]
+-------------------------------------------------------------------------------
+Code    : backend/app/services/roadmap.py; GET /api/v1/recommendations/
+          {job_id}/roadmap. Unchanged in this release.
+Stages  : Agent 1 (deterministic gap + prerequisite order: Kahn's
+          topological sort over M1 PREREQ edges, ties by transfer
+          similarity); Agent 2 (deterministic effort: BASE_HOURS by category,
+          phases of at most 25 h, a project every 2 skills); Agent 3 (critic:
+          programmatic checks + optional LLM check, one revision pass).
+Output  : steps, phases, effort band, readiness, agent_trace.
+
+
+-------------------------------------------------------------------------------
+ M5-E - BRADLEY-TERRY ONBOARDING ELICITATION                [LEGACY, backend only]
+-------------------------------------------------------------------------------
+  backend/app/services/elicitation.py and /api/v1/onboarding/* still exist;
+  the frontend /onboarding page redirects to /dashboard, and the weights it
+  produces only fed M4 / the old scorer, which no longer rank the feed.
+
+
+===============================================================================
+ 3. DATASETS AND PREPROCESSING
+===============================================================================
+
+3.0 Three kinds of data
+-----------------------
+  (A) Offline training/validation/test datasets: used to train model
+      artifacts; never read by the running app.
+  (B) External job data at query time: Adzuna results fetched per request,
+      kept in memory only.
+  (C) Runtime user data: profiles, resumes, skills (with months), skill
+      tests, applications, interactions, feedback, served snapshots, in
+      PostgreSQL. C4 (IRT) will be fitted on the stored test answers.
+
+-------------------------------------------------------------------------------
+3.1 (A) Resume-JD Fit dataset  -> M0 cross-encoder and C1 fit ranker [OFFLINE]
+-------------------------------------------------------------------------------
+  Source   : https://huggingface.co/datasets/cnamuangtoun/resume-job-description-fit
+             stored at backend/ml/data/external/resume_jd_fit/ (git-ignored).
+  Loader   : backend/ml/resume_jd_fit.py
+  Size     : train 5,398 / val 843 / test 1,759 pairs; split BY JOB
+             (238 / 42 / 71 jobs), so test jobs are never seen in training.
+  Target   : "No Fit"=0, "Potential Fit"=1, "Good Fit"=2 (soft 0 / 0.5 / 1).
+  Preprocessing:
+    - rows with an empty resume or JD are dropped; texts keyed by SHA-1 of
+      whitespace-collapsed lowercase text;
+    - cross-encoder: max 512 tokens, 2 epochs, lr 2e-5, batch 16;
+    - C1: features built by criteria_features.py from the raw texts
+      (skill extraction with the app's extractor, degree and years parsing,
+      graduation year, fresher wording, C2 job level); cached in
+      backend/ml/data/criteria/features.parquet; text_fit for training rows
+      from 5-fold cross-fitting (ce_crossfit.py), cached in
+      text_fit_scores.json.
+  Note     : 1,758 of 1,759 test resumes also appear in training (jobs are
+             disjoint), so the test measures generalisation to new jobs.
+
+-------------------------------------------------------------------------------
+3.2 (A) LinkedIn job postings 2023-2024 -> C2 and C5               [OFFLINE]
+-------------------------------------------------------------------------------
+  Source   : LinkedIn job postings (OpenML dataset 45952); loader
+             backend/ml/linkedin_postings.py.
+  Label    : the formatted experience level chosen by the poster.
+  C2 data  : exact duplicates collapsed; split BY COMPANY 80/10/10:
+               train 65,820 rows (12,368 companies), val 8,506, test 8,728.
+             Test label counts: Internship 130, Entry 3,633, Associate 818,
+             Mid-Senior 3,721, Director 314, Executive 112.
+             Each test posting is evaluated on the full text and on the
+             first 500 characters (Adzuna-snippet condition).
+  C5 data  : about 39,000 postings that state both the required years and
+             the level: train 31,213 / val 3,854 / test 4,034
+             (company-disjoint). Level mapping: Internship/Entry -> beginner,
+             Associate -> intermediate, Mid-Senior -> advanced,
+             Director/Executive -> expert.
+
+-------------------------------------------------------------------------------
+3.3 (A) Conjoint survey data -> C3                       [OFFLINE] [SYNTHETIC]
+-------------------------------------------------------------------------------
+  Files    : backend/ml/data/conjoint/questionnaire.md, design_part_a.csv
+             (seeker tasks), design_part_b.csv (recruiter tasks),
+             design_summary.json, responses_SYNTHETIC.csv,
+             ground_truth_SYNTHETIC.json, README_SYNTHETIC.md.
+  Design   : choice tasks of two profiles + "neither"; 12 random tasks per
+             seeker, 10 per recruiter, plus 2 fixed holdout tasks everyone
+             saw (used only for model selection).
+  Responses: seekers 195 raw -> 186 after de-duplication (3 double clicks,
+             6 edited re-submissions) -> 151 after screening (26 failed the
+             attention check, 10 straight-lined, 3 chose "neither" almost
+             always).
+             Recruiters 63 raw -> 61 -> 51 (9 attention, 3 straight-line).
+  Check    : estimated part-worths recover the synthetic ground truth
+             (Pearson r 0.998 seekers, 0.985 recruiters).
+
+-------------------------------------------------------------------------------
+3.4 (A) O*NET 31.0 -> M1 GraphSAGE                                 [OFFLINE]
+-------------------------------------------------------------------------------
+  Occupation-technology graph (920 occupations, 2,622 technologies, 25,690
+  edges after filtering); 20% of links held out. Unchanged.
+
+-------------------------------------------------------------------------------
+3.5 (A) Legacy datasets                                            [OFFLINE]
+-------------------------------------------------------------------------------
+  CareerBuilder 2012 (M2/M3: 39,947 / 6,796 / 7,058 rows), the synthetic
+  interaction datasets (train.jsonl/test.jsonl, embedding_pairs.jsonl,
+  bandit_sim.jsonl) and the golden test corpus (backend/ml/data/golden/) are
+  still in the repository. Only the golden corpus is still used (ingestion
+  and extraction tests).
+
+-------------------------------------------------------------------------------
+3.6 Curated reference data used at runtime                       [IMPLEMENTED]
+-------------------------------------------------------------------------------
+  backend/ml/data/families.yaml      8 job families with parent links
+  backend/ml/data/skill_aliases.yaml 92 canonical skills, 179 aliases
+  backend/ml/data/skill_prereqs.yaml 37 curated edges (M1)
+  backend/ml/data/fx_rates.yaml      currencies to USD (salary comparison)
+  app/services/ingest/adzuna_geo.py  country names, ISO codes and major
+                                     cities -> Adzuna country, currency and
+                                     permalink site (lookup data, not scoring)
+
+-------------------------------------------------------------------------------
+3.7 (B) External job data - Adzuna at query time                 [IMPLEMENTED]
+-------------------------------------------------------------------------------
+  Not a training set. Postings are cleaned and structured in memory by
+  live_jobs._map_posting (Section 6) and scored by C1 + C3. Nothing is
+  written to the jobs table.
+
+-------------------------------------------------------------------------------
+3.8 (C) Runtime user data                                        [IMPLEMENTED]
+-------------------------------------------------------------------------------
+  Resume upload -> text extraction -> LLM (or regex) parsing -> skill
+  normalisation -> profile_skills; graduation year and highest education
+  filled in with source "resume" (a user edit, source "user", is never
+  overwritten). Skill tests -> skill_assessments + items (answers kept for
+  C4). Feed -> recommendations snapshots + SERVED events (native jobs).
+
+-------------------------------------------------------------------------------
+3.9 Which data feeds which model
+-------------------------------------------------------------------------------
+  M0 bi-encoder    : none (off-the-shelf BGE)
+  M0 cross-encoder : Resume-JD Fit (3.1)
+  C1 fit ranker    : Resume-JD Fit features (3.1), text fit cross-fitted
+  C2 job level     : LinkedIn postings (3.2)
+  C5 experience    : LinkedIn postings with stated years (3.2)
+  C3 conjoint      : synthetic survey responses (3.3), real survey later
+  C4 IRT           : real skill-test answers (3.8), >= 200 needed
+  M1 skill graph   : O*NET (3.4) + curated YAML
+
+
+===============================================================================
+ 4. WEIGHTS AND SCORING
+===============================================================================
+
+4.1 Where the numbers come from
+-------------------------------
+  No ranking weight in the final feed is typed in by hand. Each number is
+  learned from data and chosen on validation data:
+    LEARNED OFFLINE (artifacts)
+      - C1 LightGBM trees, Platt a/b, strong cut-off 0.499
+      - C2 BGE classifier weights, TF-IDF model, ensemble weight 0.55
+      - C3 part-worths (seeker MXL means and SDs; recruiter MNL)
+      - C5 ordinal-logit spline coefficients and display bands
+      - M0 cross-encoder weights
+    FIXED BY DESIGN (decision rules, not weights)
+      - Adzuna apply cut-off P(apply) >= 0.5 (the model's own decision
+        boundary: more likely to apply than skip)
+      - native strong bar = the reference candidate (defined above)
+      - level mapping LinkedIn level -> skill level (shared by C2 and C5)
+      - test pass mark 5 of 8 (until C4 is active)
+    CONFIGURABLE (admin, Adzuna side only)
+      - fit_multipliers: skills, resume_text_fit, education, experience,
+        graduation_year, career_stage_fit, eligibility_gate (0-3 each)
+      - preference_multipliers: location, salary, work_mode, job_type (0-3)
+      - use_preference on/off; strong_fit_threshold override
+      - "Reset to learned" restores 1.0 everywhere
+    LEGACY
+      - the 8-component weights (score_weights_v1.json / admin "scoring
+        weights") are shown and editable in the admin panel but affect
+        nothing: the remaining 8-component scoring (skill-gap fallback,
+        roadmap readiness) calls score_pair() with the code's
+        DEFAULT_WEIGHTS, and the only other reader (M4 personalisation) is
+        off.
+
+4.2 Native job score
+--------------------
+  U(candidate) = sum over attributes of part-worths (recruiter MNL):
+      main skill   = mean over required skills of
+                     sum_c P(category c) * beta_main[c]
+                     (all job skills count as main if none is required)
+      nice-to-have = mean over nice-to-have skills of beta_secondary[c];
+                     if the job lists none, each level gets 1/3 (neutral)
+      test result  = -0.62 * P(verified) * (1 - P(High)), per main skill
+      stage        = sum over stages of P(stage) * beta_stage[stage, role]
+  U(neither) = role-specific "none" constant
+  P(shortlist) = exp(U) / (exp(U) + exp(U_neither))     [two-way choice]
+  match_score = 100 * P(shortlist)
+  strong      <=> P(shortlist) >= P(shortlist of reference candidate)
+
+4.3 Adzuna job score
+--------------------
+  s        = LightGBM score of the 18 features (admin multipliers scale
+             the per-criterion SHAP contributions; 1.0 = unchanged)
+  P(fit)   = sigmoid(0.665 * s - 0.367)
+  P(apply) = mean over 256 Halton draws of the seeker MXL choice
+             probability (location, mode, salary ratio, type); a preference
+             the user did not set counts as unknown, not as a mismatch; None
+             if the admin switched preferences off
+  match    = 100 * P(fit) * P(apply)    (or 100 * P(fit) without preferences)
+  strong   <=> P(fit) >= 0.499 and P(apply) >= 0.5
+
+4.4 Where each score appears
+----------------------------
+  Page                       Native job                Adzuna job
+  AI Recommendations         P(shortlist) and bar      P(fit), P(apply), match
+  Skill gap                  P(shortlist) and bar      fit breakdown (stored jobs)
+  Recruiter applicant list   the same P(shortlist)     -
+  Posting What-If            mean P(shortlist) before/after  -
+  Find Jobs                  search relevance only     search relevance only
+
+4.5 Other numeric scores
+------------------------
+  RRF (native candidate fusion): score(job) = sum over legs of 1/(60 + rank).
+  Profile completeness (0..100): names 15, headline 15, bio > 20 chars 15,
+    location 10, years 10, resume 15, skills >= 5 -> 20 (>= 1 -> 10).
+
+
+===============================================================================
+ 5. JOB RECOMMENDATION PROCESS (DETAILED)
+===============================================================================
+
+5.1 Resume parsing and profile facts
+------------------------------------
+  Endpoint: POST /api/v1/profiles/me/resume (PDF, DOCX, TXT up to 10 MB);
+    a background task parses it; POST /profiles/me/resume/reparse re-runs.
+  Text extraction: pypdf (OCR fallback with pypdfium2/pdf2image +
+    pytesseract when < 40 characters), python-docx, plain text.
+  Parsing: LlmResumeParser (strict JSON schema; skill names and evidence
+    spans must appear in the text) or the regex fallback.
+  New in this release: graduation year and highest education are extracted
+    and stored with source "resume"; values the user typed (source "user")
+    are never overwritten by a later upload.
+  Skills: resolve_skill() (exact -> alias -> fuzzy >= 92 -> new skill);
+    years from the resume become experience_months (years x 12).
+  The user edits skills in the profile's skill-experience table (years +
+    months); the experience level shown is C5's band, not typed.
+
+5.2 Skill verification test (assessment.py)
+-------------------------------------------
+  1. Starts at the verified level, else the level the experience implies;
+     the user may pick a higher one, up to Expert.
+  2. 8 four-option questions at that one level, two of each type: basics,
+     find-the-output, tricky concept, pick-the-right-code.
+  3. The LLM only writes the questions. Each is schema-checked and solved
+     again by the LLM without the key; a disagreement regenerates it.
+     Options are shuffled in code; the key stays on the server; grading is
+     done in code.
+  4. Pass mark 5 of 8 (C4 IRT takes over at >= 200 answers).
+  5. Rules: pass above the verified level -> upgraded; fail above it ->
+     level kept; fail at or below it -> kept once with a warning, a second
+     failure in a row moves it to what the answers support. The latest
+     result counts; every attempt stays in the history.
+
+5.3 Native candidates (retrieval)
+---------------------------------
+  generate_candidates() (recommender.py): per_leg = max(3 * limit, 30),
+  pool of up to max(4 * limit, 30) published jobs.
+    Leg 1 KNN  : jobs.embedding <=> profile vector (cosine)
+    Leg 2 FTS  : websearch_to_tsquery over headline, bio, skills, location,
+                 target family; ranked by ts_rank_cd
+    Leg 3 Skill: count of shared skill names
+    Fusion     : RRF, k = 60
+  Retrieval only decides which jobs get scored; the score comes from C3.
+
+5.4 Native scoring
+------------------
+  For each candidate job: C2 fills blank required levels (one batched
+  predict_proba call for all jobs that need it), C5 builds the category
+  probabilities, C3 gives P(shortlist) and the bar. Only strong jobs are
+  kept. Card text: "62% chance a recruiter shortlists you ... The bar for a
+  strong match here is 41%." Contributions per skill and for career stage
+  go into the "Why this match" breakdown; a "Verify <skill>" action is
+  suggested for unverified required skills.
+
+5.5 Adzuna candidates and scoring
+---------------------------------
+  live_postings() (ranking/feed.py):
+    query  = live_jobs.profile_live_query(profile) (target role, family,
+             headline or top skills, first 3 words)
+    places = the first preferred location in each Adzuna country among the
+             preferred locations (profile location if none), max 3
+    search = search_postings(query, location, page 1, 25 results), the
+             searches run in parallel threads
+    keep   = postings with a new external_id that pass is_in_domain()
+             (>= 1 known skill, a job family, or a tech word in the title)
+  rank_external(): C2 levels and M0b text fit in batches, 18 features per
+  posting, C1 P(fit), C3 P(apply), strong filter. live_status reports
+  "ok", "no_results", "unavailable", "rejected", "not_configured" or
+  "skipped", with a message shown on the page.
+
+5.6 Assembling the feed
+-----------------------
+  items = native strong matches (by score) + Adzuna strong matches (by
+  score), cut to limit (default 20). Empty profile (no skills and no resume
+  text) -> empty "cold_start" feed with a prompt to add skills. A note says
+  the shortlist/preference estimates use SYNTHETIC survey data. Native items
+  are written to recommendations + recommendation_events (SERVED).
+  No MMR, no family cap, no exploration slot in the final feed.
+
+
+===============================================================================
+ 6. ADZUNA API INTEGRATION
+===============================================================================
+
+6.1 Where Adzuna is called
+--------------------------
+  backend/app/services/ingest/fetch.py    fetch_adzuna_search() (HTTP)
+  backend/app/services/ingest/adzuna_geo.py route(location) -> country
+  backend/app/services/live_jobs.py       search_postings()
+  backend/app/api/jobs.py                 GET /jobs (Find Jobs) and /jobs/nl
+  backend/app/services/ranking/feed.py    recommendations live leg
+
+6.2 Country routing (adzuna_geo.py)
+-----------------------------------
+  A location string is matched against country names, ISO codes and major
+  cities (India, UK, US and other Adzuna countries). The country picks the
+  index (/jobs/{country}/search), the currency (INR, GBP, USD, ...) and the
+  permalink site (adzuna.in, adzuna.co.uk, adzuna.com, ...). The rest of the
+  string becomes "where". Unknown places use ADZUNA_COUNTRY (default "in").
+
+6.3 Parameters sent to Adzuna
+-----------------------------
+  app_id, app_key, content-type, results_per_page, what (query), where,
+  sort_by (date | salary; omitted for relevance), and when the user filters:
+  full_time / part_time / contract, salary_min (in the country's currency),
+  what_or ("intern internship interns trainee apprentice" for internships,
+  "fresher freshers graduate junior trainee entry intern" for entry level).
+  Filters Adzuna cannot apply (experience level, remote) are applied by us
+  over up to 3 pages of 50 fetched in parallel.
+
+6.4 Reliability
+---------------
+  - Retries only transient failures (timeout, connection error, 429, 5xx),
+    2 attempts for live searches, within one 9 s deadline per search
+    (8 s per request).
+  - A 4xx other than 429 raises ProviderClientError at once: no retry, and
+    it does not count toward the per-host circuit breaker.
+  - Recall rescue: a query of more than 3 words with 0 results is retried
+    once with its first 3 words.
+  - Results cached in process for 120 s (max 200 entries).
+  - Failures return a status and message instead of an empty list; the
+    Find Jobs page shows the message, and the browser stops waiting after
+    25 s.
+
+6.5 Post-processing done by our application
+-------------------------------------------
+  _map_posting: clean title/description (drop if the description is shorter
+  than 40 characters), salary bounds (swapped if reversed) in the country's
+  currency, location, experience level (map_seniority), remote flag,
+  employment type, skills (extract_skills with required/preferred), family.
+  De-duplication by external_id (and by "title|company" when merging with
+  platform jobs). Persistence: none; transient_job() builds in-memory Job
+  objects for the feed. /jobs/adzuna-<id> returns 404 ("Live listings open
+  on the provider's site").
+
+6.6 Find Jobs (GET /jobs)
+-------------------------
+  Search-first: nothing is listed until there is a query or a filter; the
+  criteria live in the URL. Platform matches come first (full-text rank, or
+  date/salary sort), then live Adzuna results fill the page; every filter
+  applies to both. Salaries are shown in the job country's currency. Find
+  Jobs does not use the ML ranking (search relevance only).
+
+
+===============================================================================
+ 7. END-TO-END WORKFLOW
+===============================================================================
+
+7.1 Job seeker
+--------------
+  1. Register / login: POST /auth/register, /auth/login (JSON), /auth/refresh,
+     GET /auth/me (argon2 hashes, JWT access 60 min, refresh 7 days).
+     The UI goes to /dashboard (no onboarding questionnaire).
+  2. Profile: GET/PUT /profiles/me - headline, bio, location, graduation
+     year, highest education, career goals (preferred locations, salary
+     range + currency, job types, work modes), target roles, learning
+     skills; skills with years + months; education/experience/projects/
+     certifications CRUD.
+  3. Resume upload: POST /profiles/me/resume (background parse, 5.1);
+     GET /profiles/me/resume downloads it.
+  4. Skill verification: POST /assessments ... (5.2), also from the copilot.
+  5. Find Jobs: GET /jobs (6.6); GET /jobs/nl (LLM-parsed natural language).
+  6. AI Recommendations: GET /recommendations (Section 5): strong matches
+     only, "Posted on this platform" then "Live from Adzuna".
+  7. Job tools: GET /recommendations/{job_id}/gap (skill gap with the same
+     score as the feed), /roadmap (M5), careers discovery, resume
+     optimisation.
+  8. Apply: POST /applications for native jobs (the recruiter sees it with
+     the resume); Adzuna jobs open the employer's site; saving a live job is
+     browser-local.
+  9. Feedback: POST /interactions and POST /feedback are stored; with M4 off
+     they change no weights.
+ 10. Career Copilot: POST /copilot/chat - LLM agent using the same feed,
+     gap, search and test tools.
+
+7.2 Employer (frontend /hiring; backend employer.py, jobs.py, applications.py)
+-----------------------------------------------------------------------------
+  1. Company: POST/GET/PUT /employer/company.
+  2. Post a job: POST /jobs with skills, each with required/nice-to-have and
+     a REQUIRED LEVEL (Beginner..Expert, or "From role level" = C2 decides).
+     This replaced the old importance-weight slider. Edit, status,
+     duplicate and delete endpoints are unchanged.
+  3. Applicants: GET /employer/postings/{id}/talent ranks the posting's
+     applicants by P(shortlist) (native.suitability: the same number the
+     candidate sees), with skills split into verified (level vs
+     requirement), not yet verified, and missing. Only applicants are
+     shown; nothing is auto-rejected.
+  4. Applicant resume: GET /employer/applications/{application_id}/resume
+     (owner of the job or admin only; 403 otherwise; the file name must
+     belong to the applicant's profile; 404 if the file is missing). The
+     applicants and talent pages open it in a new tab.
+  5. Posting What-If: change a skill's required level or drop a
+     requirement and see before/after: profiles holding all required skills
+     (count only), mean P(shortlist) of their own applicants, and a
+     posting-quality score. Nothing changes until applied.
+  6. Job page as an employer/admin: no Apply/Save; the owner sees "View
+     Applicants" and "Edit Posting".
+  7. Pipeline, insights, performance, overview: unchanged.
+
+7.3 Admin
+---------
+  /api/v1/admin/*: overview, users, jobs, skills merge, duplicates, LLM
+  usage, parse failures, moderation and reported jobs. New: the "Adzuna job
+  ranking" panel (GET/PUT of the external ranking config with the model's
+  test results and criterion importance). The old 8-weight editor is
+  labelled legacy; its values are no longer read by any scoring path. The
+  M4 status shows "off".
+
+
+===============================================================================
+ 8. TECHNICAL IMPLEMENTATION REFERENCE
+===============================================================================
+
+8.1 Key source files
+--------------------
+  backend/app/api/recommendations.py   GET /recommendations -> ranking.feed.build
+  backend/app/services/ranking/feed.py build, live_postings, _native_item,
+                                       _external_item
+  backend/app/services/ranking/native.py suitability, reference_p_shortlist,
+                                       implied_required_level, load_assessments
+  backend/app/services/ranking/external.py rank_external, preference_features,
+                                       candidate_from_profile, posting_from_job
+  backend/app/services/ranking/conjoint.py p_apply, seeker_features, ...
+  backend/app/services/ranking/config.py admin config (validate, get, set_config)
+  backend/app/services/criteria_features.py C1 features
+  backend/app/services/skill_evidence.py evidence, experience_level
+  backend/app/services/experience_prior.py distribution, display_level, bands
+  backend/app/services/job_level.py    predict_proba, predict_one
+  backend/app/services/irt.py          IRT model, pass rules
+  backend/app/services/assessment.py   skill tests
+  backend/app/services/live_jobs.py    search_postings, profile_live_query,
+                                       transient_job, is_in_domain
+  backend/app/services/ingest/adzuna_geo.py, fetch.py
+  backend/app/services/recommender.py  generate_candidates (retrieval only)
+  backend/app/api/employer.py          talent ranking, posting What-If
+  backend/app/api/applications.py      employer applicant resume download
+  backend/app/api/gap.py               skill gap with the feed's score
+
+8.2 ML scripts (backend/ml/)
+----------------------------
+  train_criteria_ranker.py (features | train N | select)        C1
+  ce_crossfit.py                                     out-of-fold text fit
+  train_job_level.py, linkedin_postings.py                      C2
+  conjoint_design.py, conjoint_synthetic.py, conjoint_fit.py    C3
+  train_irt.py                                                  C4
+  train_experience_prior.py                                     C5
+  train_cross_encoder_real.py, resume_jd_fit.py                 M0b
+  older: train_skill_graph_onet.py (M1), build_careerbuilder_dataset.py,
+  train_neural_ranker.py (M2), calibrate.py (M3), train_bandit.py,
+  eval_bandit.py (M4), evaluate_all.py
+  Reports: backend/ml/reports/*.json (git-ignored, local).
+
+8.3 Artifacts loaded by the running app (backend/ml/artifacts/)
+---------------------------------------------------------------
+  criteria_ranker_v2.json + criteria_ranker_v2_lgbm.txt (C1),
+  job_level_classifier_v1/ + job_level_tfidf_v1.joblib (C2),
+  conjoint_preferences_v1.json (C3), experience_prior_v1.json (C5),
+  cross_encoder_finetuned/ (M0b), skill2vec_v7.joblib (M1, gap/roadmap).
+  Checksums: CHECKSUMS_ranking_overhaul.sha256. Large weights
+  (model.safetensors) are git-ignored; copy and verify, or retrain.
+  Not loaded by the feed: dcn_ranker_v*.pt, calibrator_v*.joblib,
+  ranklet_v*.txt, bandit artifacts, criteria_ranker_v1 (fallback only).
+
+8.4 Main API endpoints (prefix /api/v1)
+---------------------------------------
+  auth: POST /auth/register, /auth/login, /auth/refresh; GET /auth/me
+  profiles: GET/PUT /profiles/me; POST /profiles/me/resume, /resume/reparse;
+    GET /profiles/me/resume; CRUD education/experience/projects/certs
+  jobs: POST/GET /jobs; GET /jobs/nl; GET/PUT/DELETE /jobs/{id}
+  recommendations: GET /recommendations; GET /recommendations/{job_id}/gap,
+    /roadmap; POST/GET /recommendations/events
+  assessments: /assessments/* (8-question tests)
+  employer: /employer/company, /employer/postings/{id}/{status,pipeline,
+    talent,insights,performance,whatif}, /employer/overview,
+    GET /employer/applications/{id}/resume
+  admin: /admin/* including the external ranking config
+  other: /applications/*, /copilot/*, /careers/discover, /interactions,
+    /feedback, /preferences, /skills, /health
+  Removed: /simulate, /simulations.
+
+8.5 Environment variables (backend/app/core/config.py, .env.example)
+--------------------------------------------------------------------
+  Core      : DATABASE_URL, CORS_ORIGINS, JWT_SECRET_KEY, ENVIRONMENT
+  Frontend  : NEXT_PUBLIC_API_URL, API_INTERNAL_URL
+  Adzuna    : ADZUNA_APP_ID, ADZUNA_APP_KEY, ADZUNA_COUNTRY (in)
+  Ranking   : RANKING_WARMUP (true), PERSONALIZATION_ENABLED (false)
+  Models    : EMBEDDING_MODEL, CROSS_ENCODER_MODEL,
+              CROSS_ENCODER_FINETUNED_PATH, ... (legacy: RECOMMENDER_STRATEGY,
+              MMR_LAMBDA, EXPLORATION_RATE, BANDIT_*)
+  LLM       : LLM_PROVIDER, LLM_MODEL, OPENAI_API_KEY, GEMINI_API_KEY,
+              LLM_ENABLED, LLM_STRICT, AGENT_* settings
+
+8.6 Libraries
+-------------
+  Serving: torch (CPU), transformers / sentence-transformers, lightgbm,
+  scikit-learn, numpy, scipy, joblib, rapidfuzz, pgvector, pypdf,
+  python-docx, pytesseract, openai, google-generativeai, pyyaml.
+  Training extras: backend/ml/requirements-train.txt (CUDA torch for the
+  BGE fine-tune, transformers, datasets, optuna (tuning), interpret-core
+  (EBM baseline), lightgbm, xgboost, liac-arff (OpenML data)).
+  TreeSHAP contributions come from LightGBM itself (pred_contrib).
+
+8.7 Tests and verification
+--------------------------
+  backend/tests/test_ranking_models.py (33 test functions on the new
+  models) plus updated API tests; employer resume tests in test_applications.py. On a copy of the
+  live data 422 of 426 backend tests passed; the 4 failures (skill-gap and
+  roadmap API) fail on the older verify-skill branch too. Frontend: tsc,
+  eslint (no new issues), next build. CI passed on commit 4521955.
+
+
+===============================================================================
+ 9. IMPLEMENTATION GAPS AND LIMITATIONS
+===============================================================================
+
+ G1. Both conjoint models (C3) are fitted on SYNTHETIC survey responses.
+     Native job scores and the Adzuna P(apply) are therefore placeholders
+     until the real survey is collected and refitted.
+
+ G2. The synthetic recruiter model penalises a missing nice-to-have skill
+     and a fresher applying to a mid-level role heavily. The per-job
+     reference bar keeps the platform section from being empty, but the
+     weights must be checked against real answers.
+
+ G3. Text fit generalises only moderately (cross-encoder test AUC 0.63) and
+     "Good fit" is hard to separate from "Potential fit" (precision 0.33 vs
+     base 0.26).
+
+ G4. C4 IRT is inactive: 13 answers exist, 200 are needed. Until then a
+     fixed 5-of-8 pass mark decides, and the High/Moderate test result is
+     based on the raw correct count.
+
+ G5. Adzuna returns only a snippet of each description, so degree and
+     years requirements are often invisible to C1 (the "known" flags are 0).
+
+ G6. The training data for C1 (Resume-JD Fit) is small (238 training jobs)
+     and its test resumes overlap training (jobs are disjoint).
+
+ G7. The job-level model's BGE weights (419 MB) are not in git; without
+     them the app uses the TF-IDF half (test macro-F1 0.657 vs 0.709).
+     Loading BGE takes about a minute on CPU (background warm-up).
+
+ G8. M4 is off, so feedback no longer changes rankings; learned weights,
+     affinities and the bandit remain in the code.
+
+ G9. Legacy code paths remain: the 8-component scorer (skill-gap fallback
+     score and roadmap readiness, with code default weights), the
+     calibrator (readiness label), the unused DCN-v2 and recommend_jobs
+     path, the onboarding elicitation API. They do not affect the feed.
+
+ G10. Find Jobs is not personalised: it shows search relevance only.
+
+ G11. Not related to ranking: a /tracker link in copilot-cards.tsx points to
+     a route that does not exist.
+
+
+===============================================================================
+ 10. WHAT CHANGED SINCE THE PREVIOUS EDITION (verify-skill, 2273625)
+===============================================================================
+
+  Ranking
+  - The feed no longer uses the 8-component scorer, DCN-v2, the isotonic
+    calibrator, MMR, the family cap or the NeuralUCB slot.
+  - Native jobs: recruiter conjoint P(shortlist) with a per-job reference
+    bar; Adzuna jobs: LightGBM P(fit) x seeker conjoint P(apply).
+  - New models C1-C5; M4 off (PERSONALIZATION_ENABLED=false).
+  - Strong matches only, in two sections.
+  Product
+  - Profile: graduation year and education from the resume, career goals,
+    skill experience in years + months with learned bands, verified level and
+    score per skill with Verify/Reverify.
+  - Skill test: 8 questions at one level, pass 5, upgrade and two-strike
+    rules (previously 5 questions).
+  - Find Jobs search-first, country-routed Adzuna, local currency, honest
+    errors, 25 s limit.
+  - Employers: required level per skill, applicants ranked by P(shortlist),
+    applicant resume download, What-If on required levels, no Apply/Save on
+    the job page for employers and admins.
+  - Admin panel for the Adzuna ranking; legacy weights labelled.
+  - Seeker What-If simulator removed.
+  - Frontend redesign ("paper & ink" theme, new landing page and navbar).
+  Database
+  - Migration 0021 (additive).
+
+
+===============================================================================
+ 11. ONE-MINUTE PRESENTATION SUMMARY
+===============================================================================
+  1. A seeker uploads a resume; an LLM extracts skills, years, graduation
+     year and education; the seeker adds career goals and months of
+     experience per skill.
+  2. A learned experience prior turns months into a skill level; an
+     8-question MCQ test (LLM-written, graded in code) verifies a level.
+  3. For platform jobs, candidates are retrieved with BGE vectors, full-text
+     and skill overlap; a recruiter conjoint model turns verified and
+     experience-based skill evidence into P(recruiter shortlists you), and a
+     job is shown only if it clears that job's own bar (all required skills
+     verified at the required level).
+  4. For live Adzuna jobs (searched in the right country), a monotone
+     LightGBM ranker over 18 criteria (skills, cross-encoder text fit,
+     education, experience, graduation year, job seniority from a BGE +
+     TF-IDF classifier) gives P(fit), and a seeker conjoint model gives
+     P(apply) from location, salary, work mode and job type.
+  5. The feed shows strong matches only, each with a "Why this match"
+     breakdown; recruiters see the same shortlist chance for their
+     applicants and can open their resumes.
+  6. A 3-agent planner-critic (M5) builds a learning roadmap for a chosen
+     job.
+
+===============================================================================
+ End of document
+===============================================================================
